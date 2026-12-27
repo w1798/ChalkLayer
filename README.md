@@ -13,9 +13,10 @@
 到 [Releases](../../releases) 下載最新版，有兩個檔：
 
 - `ChalkLayer-版號-win-x64-self-contained.zip`：免安裝版，內含 .NET 8，
-  解壓縮後直接執行 `ChalkLayer.exe`。電腦沒裝 .NET 請下載這個。
+  解壓縮後直接執行單一檔案 `ChalkLayer.exe`。電腦沒裝 .NET 請下載這個。
+  第一次啟動需解壓內建檔案，約需數秒，之後啟動較快。
 - `ChalkLayer-版號-win-x64-framework-dependent.zip`：小檔版，
-  需先安裝 .NET 8 Desktop Runtime 才能執行。
+  同樣是單一 `ChalkLayer.exe`，需先安裝 .NET 8 Desktop Runtime 才能執行。
 
 ## 快速開始
 
@@ -457,6 +458,8 @@ Pointofix 是先凍結畫面截圖、再在截圖上標註；圖層筆是即時�
   內容與 4.4 相同（含匯出 PNG 不拍紅框的修正）。
 - 原始碼公開於 GitHub，Releases 提供 self-contained（免安裝，含 .NET 8）
   與 framework-dependent（需 .NET 8 Desktop Runtime）兩個下載檔。
+- 發布包裝改為單一執行檔（single-file），只保留 zh-Hant 語言資源；
+  程式內容與版號不變，仍為 1.0.0。
 
 ## 開發資訊
 

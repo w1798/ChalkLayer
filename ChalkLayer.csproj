@@ -12,6 +12,8 @@
     <RootNamespace>ChalkLayer</RootNamespace>
     <Version>1.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- UI is Traditional Chinese only; drop other satellite language folders. -->
+    <SatelliteResourceLanguages>zh-Hant</SatelliteResourceLanguages>
   </PropertyGroup>
 
 </Project>
