@@ -13,8 +13,9 @@
 到 [Releases](../../releases) 下載最新版，有兩個檔：
 
 - `ChalkLayer-版號-win-x64-framework-dependent.zip`：小檔版，
-  單一 `ChalkLayer.exe`，需先安裝 .NET 8 Desktop Runtime 才能執行
-  （已設定 roll-forward，電腦只有更高版本的 .NET 時也能執行）。
+  單一 `ChalkLayer.exe`，最低需求是 .NET 8 Desktop Runtime，
+  不是只能用 .NET 8：已設定 roll-forward，
+  電腦裝 .NET 9／10／11 等更高版本也能直接執行。
 - `ChalkLayer-版號-win-x64-self-contained.zip`：免安裝版，內含 .NET 8，
   解壓縮後直接執行單一檔案 `ChalkLayer.exe`。電腦沒裝 .NET 請下載這個。
   第一次啟動需解壓內建檔案，約需數秒，之後啟動較快。
