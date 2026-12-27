@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Check tag matches csproj version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          [xml]$csproj = Get-Content ChalkLayer.csproj
+          $csprojVersion = $csproj.Project.PropertyGroup.Version
+          if ($csprojVersion -ne "$version.0" -and $csprojVersion -ne $version) {
+            throw "Tag ${{ github.ref_name }} does not match csproj Version $csprojVersion"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Publish self-contained (with .NET 8)
+        shell: pwsh
+        run: |
+          dotnet publish ChalkLayer.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o publish/self-contained
+          Remove-Item publish/self-contained/*.pdb -ErrorAction SilentlyContinue
+          Copy-Item README.md publish/self-contained/
+          Compress-Archive -Path publish/self-contained/* -DestinationPath "ChalkLayer-$env:VERSION-win-x64-self-contained.zip"
+
+      - name: Publish framework-dependent (needs .NET 8 Desktop Runtime)
+        shell: pwsh
+        run: |
+          dotnet publish ChalkLayer.csproj -c Release -r win-x64 --self-contained false -o publish/framework-dependent
+          Remove-Item publish/framework-dependent/*.pdb -ErrorAction SilentlyContinue
+          Copy-Item README.md publish/framework-dependent/
+          Compress-Archive -Path publish/framework-dependent/* -DestinationPath "ChalkLayer-$env:VERSION-win-x64-framework-dependent.zip"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          ## 下載哪一個？
+
+          - **ChalkLayer-$env:VERSION-win-x64-self-contained.zip**：免安裝版，內含 .NET 8，解壓縮後直接執行 ChalkLayer.exe。電腦沒裝 .NET 請下載這個。
+          - **ChalkLayer-$env:VERSION-win-x64-framework-dependent.zip**：小檔版，需先安裝 .NET 8 Desktop Runtime 才能執行。
+          "@
+          gh release view "${{ github.ref_name }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Release already created by hand: just attach the two zips.
+            gh release upload "${{ github.ref_name }}" `
+              "ChalkLayer-$env:VERSION-win-x64-self-contained.zip" `
+              "ChalkLayer-$env:VERSION-win-x64-framework-dependent.zip" --clobber
+          } else {
+            gh release create "${{ github.ref_name }}" `
+              "ChalkLayer-$env:VERSION-win-x64-self-contained.zip" `
+              "ChalkLayer-$env:VERSION-win-x64-framework-dependent.zip" `
+              --title "圖層筆 ChalkLayer $env:VERSION" `
+              --notes $notes
+          }
