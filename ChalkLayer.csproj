@@ -15,7 +15,7 @@
     <!-- UI is Traditional Chinese only; drop other satellite language folders. -->
     <SatelliteResourceLanguages>zh-Hant</SatelliteResourceLanguages>
     <!-- Framework-dependent build: run on a newer major .NET if 8 is absent. -->
-    <RollForward>LatestMajor</RollForward>
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
 </Project>

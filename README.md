@@ -460,7 +460,7 @@ Pointofix 是先凍結畫面截圖、再在截圖上標註；圖層筆是即時�
 - 原始碼公開於 GitHub，Releases 提供 self-contained（免安裝，含 .NET 8）
   與 framework-dependent（需 .NET 8 Desktop Runtime）兩個下載檔。
 - 發布包裝改為單一執行檔（single-file），只保留 zh-Hant 語言資源；
-  小檔版加上 roll-forward（LatestMajor），只有更高版本 .NET 也能執行；
+  小檔版加上 roll-forward（Major），只有更高版本 .NET 也能執行；
   程式內容與版號不變，仍為 1.0.0。
 
 ## 開發資訊
