@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 
 namespace ChalkLayer;
 
-public enum ToolKind { Pen, Fountain, Highlighter, Eraser, Line, Rectangle, Ellipse, Square, Triangle, Circle, Arrow, DoubleArrow, Table, Lasso, CircleCenter, Angle }
+public enum ToolKind { Pen, Fountain, Highlighter, Eraser, Line, Rectangle, Ellipse, Square, Triangle, Circle, Arrow, DoubleArrow, Table, Lasso, CircleCenter, Angle, Bucket }
 
 /// <summary>Precise = only the exact part the eraser path touches is removed (default);
 /// Block = drag a rectangle, only the ink inside it is erased, outside stays;
@@ -34,13 +34,13 @@ public sealed class InkCanvas : FrameworkElement
     public PageData Page
     {
         get => _page;
-        set { _page = value; _selected.Clear(); _cacheDirty = true; InvalidateVisual(); }
+        set { _page = value; _selected.Clear(); _cacheDirty = true; ClearLiveStroke(); InvalidateVisual(); }
     }
 
     public ToolKind Tool { get; set; } = ToolKind.Pen;
     public EraserMode EraserMode { get; set; } = EraserMode.Precise;
     public string PenColorHex { get; set; } = "#FF0000";
-    public double PenWidth { get; set; } = 6;
+    public double PenWidth { get; set; } = 4; // default: 細3
     /// <summary>Line style for new strokes: 0 solid, 1 dashed, 2 dotted.</summary>
     public int LineDash { get; set; }
     /// <summary>Table size for the table tool (rows x columns).</summary>
@@ -86,6 +86,27 @@ public sealed class InkCanvas : FrameworkElement
     private RenderTargetBitmap? _cache;
     private bool _cacheDirty = true;
 
+    // The in-progress stroke lives in its own DrawingVisual child. Updating
+    // it invalidates only the stroke's bounds, instead of re-rendering the
+    // full-screen transparent overlay (background + cached page bitmap) on
+    // every touch-move, which was the main writing-lag cost on the big
+    // touchscreen (2026-12-28 field report: slow, insensitive touch).
+    private readonly DrawingVisual _liveVisual = new();
+
+    protected override int VisualChildrenCount => 1;
+    protected override Visual GetVisualChild(int index) => _liveVisual;
+
+    private void RedrawLiveStroke()
+    {
+        using var dc = _liveVisual.RenderOpen();
+        if (_current != null) DrawStroke(dc, _current, Smoothing);
+    }
+
+    private void ClearLiveStroke()
+    {
+        using var dc = _liveVisual.RenderOpen();
+    }
+
     public InkCanvas()
     {
         // Alpha=1, not alpha=0: fully transparent pixels of a layered window
@@ -94,6 +115,15 @@ public sealed class InkCanvas : FrameworkElement
         Background = Controller.NearTransparent;
         IsManipulationEnabled = false;
         Cursor = Cursors.Cross;
+        AddVisualChild(_liveVisual);
+        // Touch must reach the canvas immediately: press-and-hold (right-click
+        // emulation), flicks and tap/touch feedback all make Windows wait or
+        // animate before delivering points, which feels like insensitive,
+        // laggy writing on a classroom touchscreen.
+        Stylus.SetIsPressAndHoldEnabled(this, false);
+        Stylus.SetIsFlicksEnabled(this, false);
+        Stylus.SetIsTapFeedbackEnabled(this, false);
+        Stylus.SetIsTouchFeedbackEnabled(this, false);
     }
 
     // Background property (FrameworkElement has none of its own here).
@@ -115,7 +145,7 @@ public sealed class InkCanvas : FrameworkElement
         if (_cacheDirty) RebuildCache();
         if (_cache != null)
             dc.DrawImage(_cache, new Rect(0, 0, ActualWidth, ActualHeight));
-        if (_current != null) DrawStroke(dc, _current, Smoothing);
+        // The in-progress stroke is drawn by _liveVisual (child), not here.
         DrawSelectionOverlay(dc);
     }
 
@@ -164,6 +194,13 @@ public sealed class InkCanvas : FrameworkElement
         };
         pen.Freeze();
 
+        Brush? fillBrush = null;
+        if (!string.IsNullOrEmpty(stroke.FillColorHex))
+        {
+            var fc = (Color)ColorConverter.ConvertFromString(stroke.FillColorHex);
+            fillBrush = new SolidColorBrush(fc);
+            fillBrush.Freeze();
+        }
         var pts = stroke.Points;
         if (stroke.Shape != ShapeKind.Freehand && (pts.Count >= 2 || stroke.Shape == ShapeKind.TextLabel))
         {
@@ -200,6 +237,7 @@ public sealed class InkCanvas : FrameworkElement
             }
             else if (stroke.Shape == ShapeKind.Table)
             {
+                if (fillBrush != null) dc.DrawRectangle(fillBrush, null, rect);
                 int rows = Math.Max(1, stroke.Rows), cols = Math.Max(1, stroke.Cols);
                 for (int i = 0; i <= cols; i++)
                 {
@@ -214,15 +252,27 @@ public sealed class InkCanvas : FrameworkElement
             }
             else if (stroke.Shape == ShapeKind.Triangle && pts.Count >= 3)
             {
+                if (fillBrush != null)
+                {
+                    var tri = new StreamGeometry();
+                    using (var ctx = tri.Open())
+                    {
+                        ctx.BeginFigure(pts[0], true, true);
+                        ctx.LineTo(pts[1], true, false);
+                        ctx.LineTo(pts[2], true, false);
+                    }
+                    tri.Freeze();
+                    dc.DrawGeometry(fillBrush, null, tri);
+                }
                 dc.DrawLine(pen, pts[0], pts[1]);
                 dc.DrawLine(pen, pts[1], pts[2]);
                 dc.DrawLine(pen, pts[2], pts[0]);
             }
-            else if (stroke.Shape == ShapeKind.Rectangle) dc.DrawRectangle(null, pen, rect);
+            else if (stroke.Shape == ShapeKind.Rectangle) dc.DrawRectangle(fillBrush, pen, rect);
             else
             {
                 var centre = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
-                dc.DrawEllipse(null, pen, centre, rect.Width / 2, rect.Height / 2);
+                dc.DrawEllipse(fillBrush, pen, centre, rect.Width / 2, rect.Height / 2);
                 if (stroke.Shape == ShapeKind.CircleCenter)
                 {
                     double dot = Math.Max(3, stroke.Width * 0.9);
@@ -428,17 +478,19 @@ public sealed class InkCanvas : FrameworkElement
             InputBegan?.Invoke();
             _angleStage = 3;
             _current.Points[2] = SnapAngleEnd(_current.Points[0], _current.Points[1], p);
-            InvalidateVisual();
+            RedrawLiveStroke();
             return;
         }
         if (_angleStage != 0 && Tool != ToolKind.Angle)
         {
             _angleStage = 0; // tool switched mid-angle: discard the half angle
             _current = null;
+            ClearLiveStroke();
         }
         if (_current != null || _erasing || _drag != DragMode.None || _blockErasing) return;
         InputBegan?.Invoke();
         if (Tool == ToolKind.Lasso) { BeginLasso(p); return; }
+        if (Tool == ToolKind.Bucket) { BucketFillAt(p); return; }
         if (_selected.Count > 0) ClearSelection();
         if (Tool == ToolKind.Eraser)
         {
@@ -495,7 +547,58 @@ public sealed class InkCanvas : FrameworkElement
             _current.Widths.Add(_fountainWidth);
             _lastMoveTick = Environment.TickCount64;
         }
-        InvalidateVisual();
+        RedrawLiveStroke();
+    }
+
+    /// <summary>
+    /// Paint bucket for shape-tool shapes only: tap inside a rectangle /
+    /// ellipse / circle / triangle / table to fill it with the current
+    /// colour; tapping again with the same colour removes the fill.
+    /// Topmost shape wins. Freehand loops are not filled.
+    /// </summary>
+    private void BucketFillAt(Point p)
+    {
+        for (int i = Page.Strokes.Count - 1; i >= 0; i--)
+        {
+            var st = Page.Strokes[i];
+            if (!ShapeContains(st, p)) continue;
+            BeforeChange?.Invoke();
+            st.FillColorHex = st.FillColorHex == PenColorHex ? "" : PenColorHex;
+            _cacheDirty = true;
+            InvalidateVisual();
+            Changed?.Invoke();
+            return;
+        }
+    }
+
+    private static bool ShapeContains(StrokeData st, Point p)
+    {
+        if (st.Points.Count < 2) return false;
+        var rect = new Rect(st.Points[0], st.Points[1]);
+        switch (st.Shape)
+        {
+            case ShapeKind.Rectangle:
+            case ShapeKind.Table:
+                return rect.Contains(p);
+            case ShapeKind.Ellipse:
+            case ShapeKind.CircleCenter:
+                if (rect.Width <= 0 || rect.Height <= 0) return false;
+                double nx = (p.X - (rect.X + rect.Width / 2)) / (rect.Width / 2);
+                double ny = (p.Y - (rect.Y + rect.Height / 2)) / (rect.Height / 2);
+                return nx * nx + ny * ny <= 1;
+            case ShapeKind.Triangle:
+                if (st.Points.Count < 3) return false;
+                double Sign(Point a, Point b, Point c) =>
+                    (a.X - c.X) * (b.Y - c.Y) - (b.X - c.X) * (a.Y - c.Y);
+                double d1 = Sign(p, st.Points[0], st.Points[1]);
+                double d2 = Sign(p, st.Points[1], st.Points[2]);
+                double d3 = Sign(p, st.Points[2], st.Points[0]);
+                bool neg = d1 < 0 || d2 < 0 || d3 < 0;
+                bool pos = d1 > 0 || d2 > 0 || d3 > 0;
+                return !(neg && pos);
+            default:
+                return false;
+        }
     }
 
     private void MoveTo(Point p)
@@ -517,7 +620,7 @@ public sealed class InkCanvas : FrameworkElement
                 if (_angleStage == 1) _current.Points[1] = SnapDirection(start, p);
                 else if (_angleStage == 3)
                     _current.Points[2] = SnapAngleEnd(_current.Points[0], _current.Points[1], p);
-                InvalidateVisual();
+                RedrawLiveStroke();
                 return;
             }
             if (Tool is ToolKind.Square or ToolKind.Circle or ToolKind.CircleCenter)
@@ -540,7 +643,7 @@ public sealed class InkCanvas : FrameworkElement
             {
                 _current.Points[1] = p; // drag the opposite corner / line end
             }
-            InvalidateVisual();
+            RedrawLiveStroke();
             return;
         }
         var last = _current.Points[^1];
@@ -558,7 +661,7 @@ public sealed class InkCanvas : FrameworkElement
             _fountainWidth += (target - _fountainWidth) * 0.4;
             _current.Widths.Add(_fountainWidth);
         }
-        InvalidateVisual(); // redraws cached page image + current stroke only
+        RedrawLiveStroke(); // only the live stroke's bounds repaint
     }
 
     private void EndStroke()
@@ -569,7 +672,7 @@ public sealed class InkCanvas : FrameworkElement
         if (_angleStage == 1 && _current != null)
         {
             _angleStage = 2; // first side done; next drag draws the second side
-            InvalidateVisual();
+            RedrawLiveStroke();
             return;
         }
         if (_angleStage == 3) _angleStage = 0;
@@ -583,6 +686,7 @@ public sealed class InkCanvas : FrameworkElement
             }
             Page.Strokes.Add(_current);
             _current = null;
+            ClearLiveStroke();
             _cacheDirty = true; // bake the finished stroke into the cache once
             Changed?.Invoke();
         }
@@ -1016,6 +1120,7 @@ public sealed class InkCanvas : FrameworkElement
     public void Refresh()
     {
         _cacheDirty = true;
+        RedrawLiveStroke();
         InvalidateVisual();
     }
 

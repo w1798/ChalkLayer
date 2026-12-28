@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,7 +13,7 @@ using Microsoft.Win32;
 namespace ChalkLayer;
 
 /// <summary>
-/// 圖層筆 (ChalkLayer) 1.0.0
+/// 圖層筆 (ChalkLayer) 1.0.1
 /// Transparent annotation overlay for teaching on a large touchscreen:
 /// write over any e-book / PPT / PDF, switch to operate mode to flip pages.
 /// Clean-room implementation; no third-party code or assets.
@@ -22,6 +23,9 @@ public static class Program
     [STAThread]
     public static void Main()
     {
+        // Single instance: a second launch exits silently, no message.
+        using var mutex = new Mutex(true, @"Local\ChalkLayer.SingleInstance", out bool createdNew);
+        if (!createdNew) return;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var controller = new Controller();
         controller.Start();
@@ -68,15 +72,12 @@ public sealed class Controller
     {
         _canvas = new InkCanvas { Page = CurrentPage };
         _canvas.BeforeChange += PushUndoSnapshot;
-        // Writing must never bury the toolbar: re-raise it above the overlay
-        // as soon as a stroke begins (v0.2: overlay ate panel clicks).
-        _canvas.InputBegan += () =>
-        {
-            _toolbar?.BringToFront();
-            // Writing with a submenu still open (e.g. eraser choices ignored)
-            // closes it; the selection submenu stays for its actions.
-            _toolbar?.CloseSubmenuForWriting();
-        };
+        // Writing with a submenu still open (e.g. eraser choices ignored)
+        // closes it; the selection submenu stays for its actions.
+        // No BringToFront here: the toolbar is topmost and the overlay is
+        // not (write mode), so it cannot be buried; toggling Topmost on
+        // every stroke start only added z-order churn and start lag.
+        _canvas.InputBegan += () => _toolbar?.CloseSubmenuForWriting();
         _canvas.SelectionChanged += () =>
         {
             RefreshToolbar();
@@ -115,6 +116,11 @@ public sealed class Controller
             Height = SystemParameters.PrimaryScreenHeight,
             Content = grid,
         };
+        // Same no-gesture-delay settings as the canvas, at window level.
+        Stylus.SetIsPressAndHoldEnabled(_overlay, false);
+        Stylus.SetIsFlicksEnabled(_overlay, false);
+        Stylus.SetIsTapFeedbackEnabled(_overlay, false);
+        Stylus.SetIsTouchFeedbackEnabled(_overlay, false);
         _overlay.KeyDown += OnKeyDown;
         _overlay.SourceInitialized += (_, _) => ApplyMode();
         // Belt and braces: if the overlay ever gets activated, put the
@@ -124,16 +130,18 @@ public sealed class Controller
 
         _toolbar = new ToolbarWindow(this);
         _toolbar.KeyDown += OnKeyDown;
-        // Start with the panel open at the top-right corner in write mode
-        // (expanding the panel always enters write mode, pen selected), so
-        // the teacher can write immediately or tap 操作中 to use the e-book.
+        // Start with the panel open at the right edge, vertically centred,
+        // in write mode (expanding always enters write mode, pen selected),
+        // so the teacher can write immediately or tap 操作中 for the e-book.
         // Dragging it elsewhere sticks for the session; restarting resets
-        // it to the top-right.
+        // it to right-centre.
         var work = SystemParameters.WorkArea;
-        _toolbar.Left = work.Right - 64;
+        _toolbar.Left = work.Right - 86;
         _toolbar.Top = work.Top + 8;
         _toolbar.Show();
         _toolbar.SetExpanded(true);
+        _toolbar.Left = work.Right - _toolbar.ActualWidth - 8;
+        _toolbar.Top = work.Top + Math.Max(0, (work.Height - _toolbar.ActualHeight) / 2);
         _toolbar.KeepOnScreenPublic();
         _toolbar.BringToFront();
 

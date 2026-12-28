@@ -9,7 +9,7 @@ using System.Windows.Shapes;
 namespace ChalkLayer;
 
 /// <summary>
-/// Floating toolbar (v1.0.0, Pointofix-style compact strip).
+/// Floating toolbar (v1.0.1, Pointofix-style compact strip).
 /// Collapsed it is a small draggable circle showing the current mode.
 /// Expanded it is a narrow vertical strip (~78px) with only the everyday
 /// tools; less-used groups （圖形／顏色／粗細／更多） open a small submenu
@@ -52,6 +52,8 @@ public sealed class ToolbarWindow : Window
     private readonly Dictionary<ToolKind, Button> _toolButtons = new();
     private readonly Dictionary<string, Button> _colorButtons = new();
     private readonly Dictionary<double, Button> _widthButtons = new();
+    private readonly List<(Slider Slider, TextBlock Value)> _widthSliders = new();
+    private bool _syncingWidthSliders;
     private readonly Dictionary<int, Button> _dashButtons = new();
     private Button? _prevPageButton;
     private TextBlock? _tableRowsLabel;
@@ -89,6 +91,11 @@ public sealed class ToolbarWindow : Window
         ShowActivated = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
+        // Panel taps should register at once, not after gesture recognition.
+        Stylus.SetIsPressAndHoldEnabled(this, false);
+        Stylus.SetIsFlicksEnabled(this, false);
+        Stylus.SetIsTapFeedbackEnabled(this, false);
+        Stylus.SetIsTouchFeedbackEnabled(this, false);
 
         // The collapsed circle is a plain Border, not a Button: Button's own
         // capture/pressed handling interfered with tap/drag detection.
@@ -199,6 +206,7 @@ public sealed class ToolbarWindow : Window
         _strip = new Border
         {
             Width = StripWidth,
+            VerticalAlignment = VerticalAlignment.Top, // submenu height must not stretch the main panel
             Background = new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)),
             CornerRadius = new CornerRadius(12),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0xBD, 0xBD, 0xBD)),
@@ -292,7 +300,14 @@ public sealed class ToolbarWindow : Window
 
     // ---- Submenu open/close, keeping the strip anchored in place ----
 
-    private double CurrentSubmenuWidth => _submenu == SubmenuKind.Pages ? 356 : SubmenuWidth;
+    private double CurrentSubmenuWidth => _submenu switch
+    {
+        SubmenuKind.Pages => 356,
+        // Two-column submenus: wider but half the height on the big screen.
+        SubmenuKind.Shapes or SubmenuKind.Colors or SubmenuKind.More
+            or SubmenuKind.Selection => 340,
+        _ => SubmenuWidth,
+    };
 
     private double StripLeft =>
         Left + (_submenu != SubmenuKind.None && _submenuOnLeft ? CurrentSubmenuWidth + SubmenuGap : 0);
@@ -368,6 +383,7 @@ public sealed class ToolbarWindow : Window
         {
             case SubmenuKind.Shapes:
                 _submenuTitle.Text = "圖形（拖曳畫出）";
+                var shapeGrid = new UniformGrid { Columns = 2 };
                 foreach (var (label, tool) in new[]
                 {
                     ("直線", ToolKind.Line),
@@ -385,24 +401,41 @@ public sealed class ToolbarWindow : Window
                     var btn = SubmenuButton(label, () => { CloseSubmenu(); _c.SetTool(tool); });
                     btn.Content = IconLabel(tool, label);
                     _toolButtons[tool] = btn;
-                    _submenuContent.Children.Add(btn);
+                    shapeGrid.Children.Add(btn);
                 }
+                _submenuContent.Children.Add(shapeGrid);
                 // Table: set rows x columns, then drag the table out.
                 _submenuContent.Children.Add(StepperRow("橫欄",
                     () => _tableColsLabel = new TextBlock(), isRows: false));
                 _submenuContent.Children.Add(StepperRow("直列",
                     () => _tableRowsLabel = new TextBlock(), isRows: true));
-                var tableBtn = SubmenuButton("表格（拖曳拉出）",
+                var tableBucketGrid = new UniformGrid { Columns = 2 };
+                var tableBtn = SubmenuButton("表格（拖曳）",
                     () => { CloseSubmenu(); _c.SetTool(ToolKind.Table); });
-                tableBtn.Content = IconLabel(ToolKind.Table, "表格（拖曳拉出）");
+                tableBtn.Content = IconLabel(ToolKind.Table, "表格（拖曳）");
                 _toolButtons[ToolKind.Table] = tableBtn;
-                _submenuContent.Children.Add(tableBtn);
+                tableBucketGrid.Children.Add(tableBtn);
+                var bucketBtn = SubmenuButton("油漆桶",
+                    () => { CloseSubmenu(); _c.SetTool(ToolKind.Bucket); });
+                var bucketRow = new StackPanel { Orientation = Orientation.Horizontal };
+                bucketRow.Children.Add(BucketIcon(40, 26));
+                bucketRow.Children.Add(new TextBlock
+                {
+                    Text = "油漆桶", FontSize = 15,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 0, 0),
+                });
+                bucketBtn.Content = bucketRow;
+                bucketBtn.ToolTip = "點圖形工具畫的形狀填色";
+                _toolButtons[ToolKind.Bucket] = bucketBtn;
+                tableBucketGrid.Children.Add(bucketBtn);
+                _submenuContent.Children.Add(tableBucketGrid);
                 break;
 
             case SubmenuKind.Colors:
                 _submenuTitle.Text = "顏色（12 色）";
                 _colorButtons.Clear();
-                var grid = new UniformGrid { Columns = 1 };
+                var grid = new UniformGrid { Columns = 2 };
                 foreach (var (name, hex) in new[]
                 {
                     // Classic pure colours (red/yellow/green/blue/black) as
@@ -427,12 +460,13 @@ public sealed class ToolbarWindow : Window
             case SubmenuKind.Widths:
                 _submenuTitle.Text = "筆寬與線型";
                 _widthButtons.Clear();
+                _widthSliders.Clear();
                 _dashButtons.Clear();
-                foreach (var (group, widths) in new[]
+                foreach (var (group, widths, sliderMin, sliderMax) in new[]
                 {
-                    ("細", new[] { 2.0, 3.0, 4.0 }),
-                    ("中", new[] { 6.0, 8.0, 10.0 }),
-                    ("粗", new[] { 13.0, 16.0, 20.0 }),
+                    ("細", new[] { 2.0, 3.0, 4.0 }, 1.0, 5.0),
+                    ("中", new[] { 5.0, 7.0, 9.0 }, 6.0, 12.0),
+                    ("粗", new[] { 13.0, 16.0, 20.0 }, 13.0, 30.0),
                 })
                 {
                     var row = new Grid();
@@ -458,6 +492,72 @@ public sealed class ToolbarWindow : Window
                         row.Children.Add(btn);
                     }
                     _submenuContent.Children.Add(row);
+                    // Slider under each group for in-between widths:
+                    // 細 1-5, 中 6-12, 粗 13-20 (integer steps).
+                    var sliderRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                    sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+                    sliderRow.ColumnDefinitions.Add(new ColumnDefinition());
+                    sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+                    var rangeLabel = new TextBlock
+                    {
+                        Text = $"{sliderMin:0}-{sliderMax:0}", FontSize = 11,
+                        Foreground = Brushes.Gray,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    };
+                    var slider = new Slider
+                    {
+                        Minimum = sliderMin, Maximum = sliderMax,
+                        TickFrequency = 1, IsSnapToTickEnabled = true,
+                        IsMoveToPointEnabled = true, Height = 36,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Focusable = false,
+                        Value = Math.Clamp(_c.PenWidth, sliderMin, sliderMax),
+                    };
+                    ScrollViewer.SetPanningMode(slider, PanningMode.None);
+                    // Touch drag directly: the stock Slider thumb does not
+                    // follow a finger drag on the big touchscreen (tap to
+                    // point worked, dragging did not). Map touch x to value.
+                    void SliderTouch(object? sender, TouchEventArgs e)
+                    {
+                        double x = e.GetTouchPoint(slider).Position.X;
+                        double ratio = slider.ActualWidth > 0
+                            ? Math.Clamp(x / slider.ActualWidth, 0, 1) : 0;
+                        slider.Value = Math.Round(
+                            slider.Minimum + ratio * (slider.Maximum - slider.Minimum));
+                        e.Handled = true;
+                    }
+                    slider.PreviewTouchDown += (sender, e) =>
+                    {
+                        slider.CaptureTouch(e.TouchDevice);
+                        SliderTouch(sender, e);
+                    };
+                    slider.PreviewTouchMove += SliderTouch;
+                    slider.PreviewTouchUp += (_, e) =>
+                    {
+                        slider.ReleaseTouchCapture(e.TouchDevice);
+                        e.Handled = true;
+                    };
+                    var valueLabel = new TextBlock
+                    {
+                        Text = $"{slider.Value:0}", FontSize = 14,
+                        FontWeight = FontWeights.Bold,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    };
+                    slider.ValueChanged += (_, e) =>
+                    {
+                        valueLabel.Text = $"{e.NewValue:0}";
+                        if (!_syncingWidthSliders) _c.SetWidth(e.NewValue);
+                    };
+                    _widthSliders.Add((slider, valueLabel));
+                    Grid.SetColumn(rangeLabel, 0);
+                    Grid.SetColumn(slider, 1);
+                    Grid.SetColumn(valueLabel, 2);
+                    sliderRow.Children.Add(rangeLabel);
+                    sliderRow.Children.Add(slider);
+                    sliderRow.Children.Add(valueLabel);
+                    _submenuContent.Children.Add(sliderRow);
                 }
                 var dashRow = new UniformGrid { Columns = 3 };
                 foreach (var (label, dash) in new[]
@@ -519,30 +619,32 @@ public sealed class ToolbarWindow : Window
                 break;
 
             case SubmenuKind.More:
-                _submenuTitle.Text = "圖層筆 ChalkLayer 1.0.0";
-                _submenuContent.Children.Add(SubmenuButton("🗑　清除本頁",
-                    () => { CloseSubmenu(); _c.ClearPage(); }));
-                _blackboardButton = SubmenuButton("黑板模式", () => _c.ToggleBlackboard());
-                _submenuContent.Children.Add(_blackboardButton);
-                _blackboardColorButton = SubmenuButton("黑板底色：黑",
-                    () => _c.CycleBlackboardColor());
-                _submenuContent.Children.Add(_blackboardColorButton);
-                _hideButton = SubmenuButton("隱藏書寫層", () => _c.ToggleOverlayVisible());
-                _submenuContent.Children.Add(_hideButton);
-                _smoothingButton = SubmenuButton("筆跡平滑：強", () => _c.CycleSmoothing());
-                _submenuContent.Children.Add(_smoothingButton);
-                _operateInkButton = SubmenuButton("操作時保留書寫層", () => _c.ToggleKeepInkInOperate());
-                _submenuContent.Children.Add(_operateInkButton);
-                _submenuContent.Children.Add(SubmenuButton("◎　全選筆跡",
-                    () => { CloseSubmenu(); _c.SelectAll(); }));
-                _submenuContent.Children.Add(SubmenuButton("🖼　匯出 PNG（只有筆跡）",
+                _submenuTitle.Text = "圖層筆 ChalkLayer 1.0.1";
+                var moreGrid = new UniformGrid { Columns = 2 };
+                moreGrid.Children.Add(SubmenuButton("🖼　匯出PNG（筆跡）",
                     () => { CloseSubmenu(); _c.ExportPng(); }));
-                _submenuContent.Children.Add(SubmenuButton("📸　匯出 PNG（含目前畫面）",
+                moreGrid.Children.Add(SubmenuButton("📸　匯出PNG（畫面）",
                     () => { CloseSubmenu(); _c.ExportScreenPng(); }));
+                _hideButton = SubmenuButton("隱藏書寫層", () => _c.ToggleOverlayVisible());
+                moreGrid.Children.Add(_hideButton);
+                _smoothingButton = SubmenuButton("筆跡平滑：強", () => _c.CycleSmoothing());
+                moreGrid.Children.Add(_smoothingButton);
+                _operateInkButton = SubmenuButton("操作時保留書寫層", () => _c.ToggleKeepInkInOperate());
+                moreGrid.Children.Add(_operateInkButton);
+                moreGrid.Children.Add(SubmenuButton("◎　全選筆跡",
+                    () => { CloseSubmenu(); _c.SelectAll(); }));
+                moreGrid.Children.Add(SubmenuButton("🗑　清除本頁",
+                    () => { CloseSubmenu(); _c.ClearPage(); }));
                 var exit = SubmenuButton("✕　結束程式", () => { CloseSubmenu(); _c.Exit(); });
                 exit.FontWeight = FontWeights.Bold;
                 exit.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
-                _submenuContent.Children.Add(exit);
+                moreGrid.Children.Add(exit);
+                _blackboardButton = SubmenuButton("黑板模式", () => _c.ToggleBlackboard());
+                moreGrid.Children.Add(_blackboardButton);
+                _blackboardColorButton = SubmenuButton("黑板底色：黑",
+                    () => _c.CycleBlackboardColor());
+                moreGrid.Children.Add(_blackboardColorButton);
+                _submenuContent.Children.Add(moreGrid);
                 break;
 
             case SubmenuKind.Eraser:
@@ -573,20 +675,22 @@ public sealed class ToolbarWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(4, 0, 4, 6),
                 });
-                _submenuContent.Children.Add(SubmenuButton("⧉　複製", () => _c.CopySelection()));
+                var selGrid = new UniformGrid { Columns = 2 };
+                selGrid.Children.Add(SubmenuButton("⧉　複製", () => _c.CopySelection()));
                 _pasteButton = SubmenuButton("📋　貼上", () => _c.PasteClipboard());
-                _submenuContent.Children.Add(_pasteButton);
-                _submenuContent.Children.Add(SubmenuButton("⧉＋　複製一份", () => _c.DuplicateSelection()));
-                _submenuContent.Children.Add(SubmenuButton("🔍＋　放大", () => _c.ScaleSelection(1.25)));
-                _submenuContent.Children.Add(SubmenuButton("🔍－　縮小", () => _c.ScaleSelection(0.8)));
-                _submenuContent.Children.Add(SubmenuButton("⟳　旋轉 15°", () => _c.RotateSelection(15)));
-                _submenuContent.Children.Add(SubmenuButton("⟲　旋轉 -15°", () => _c.RotateSelection(-15)));
+                selGrid.Children.Add(_pasteButton);
+                selGrid.Children.Add(SubmenuButton("⧉＋　複製一份", () => _c.DuplicateSelection()));
+                selGrid.Children.Add(SubmenuButton("🔍＋　放大", () => _c.ScaleSelection(1.25)));
+                selGrid.Children.Add(SubmenuButton("🔍－　縮小", () => _c.ScaleSelection(0.8)));
+                selGrid.Children.Add(SubmenuButton("⟳　旋轉 15°", () => _c.RotateSelection(15)));
+                selGrid.Children.Add(SubmenuButton("⟲　旋轉 -15°", () => _c.RotateSelection(-15)));
                 var delete = SubmenuButton("🗑　刪除選取",
                     () => { CloseSubmenu(); _c.DeleteSelection(); });
                 delete.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
-                _submenuContent.Children.Add(delete);
-                _submenuContent.Children.Add(SubmenuButton("✕　取消選取",
+                selGrid.Children.Add(delete);
+                selGrid.Children.Add(SubmenuButton("✕　取消選取",
                     () => { CloseSubmenu(); _c.ClearSelection(); }));
+                _submenuContent.Children.Add(selGrid);
                 break;
         }
     }
@@ -623,11 +727,14 @@ public sealed class ToolbarWindow : Window
             ToolKind.Arrow => ("➜", "箭頭線"),
             ToolKind.DoubleArrow => ("↔", "雙箭頭線"),
             ToolKind.Table => ("▦", "表格"),
+            ToolKind.Bucket => ("🪣", "油漆桶"),
             _ => ("◯", "圖形"),
         };
         _shapeButton.ToolTip = shapeName;
-        _shapeButton.Content = ShapeIcon(
-            shapeIcon == "◯" && shapeName == "圖形" ? ToolKind.Circle : _c.Tool, 30, 26);
+        _shapeButton.Content = _c.Tool == ToolKind.Bucket
+            ? BucketIcon(30, 26)
+            : ShapeIcon(
+                shapeIcon == "◯" && shapeName == "圖形" ? ToolKind.Circle : _c.Tool, 30, 26);
 
         var penColor = (Color)ColorConverter.ConvertFromString(_c.PenColorHex);
         _colorButton.Background = new SolidColorBrush(penColor);
@@ -636,13 +743,13 @@ public sealed class ToolbarWindow : Window
         string widthName = _c.PenWidth switch
         {
             2 => "細1", 3 => "細2", 4 => "細3",
-            6 => "中1", 8 => "中2", 10 => "中3",
+            5 => "中1", 7 => "中2", 9 => "中3",
             13 => "粗1", 16 => "粗2", 20 => "粗3",
             _ => $"{_c.PenWidth:0}",
         };
         string dashName = _c.LineDash switch { 1 => "虛", 2 => "點", _ => "實" };
         _widthButton.Content = TwoLine(widthName, dashName, 14, 12);
-        _widthButton.ToolTip = $"筆寬：{_c.PenWidth:0}（點選 9 種粗細與線型）";
+        _widthButton.ToolTip = $"筆寬：{_c.PenWidth:0}（點選粗細、滑動微調與線型）";
 
         var active = new SolidColorBrush(Color.FromRgb(0xBB, 0xDE, 0xFB));
         var idle = new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF5));
@@ -651,7 +758,7 @@ public sealed class ToolbarWindow : Window
             btn.Background = tool == _c.Tool ? active : idle;
         bool shapeActive = _c.Tool is ToolKind.Line or ToolKind.Rectangle or ToolKind.Ellipse
             or ToolKind.Square or ToolKind.Triangle or ToolKind.Circle or ToolKind.CircleCenter
-            or ToolKind.Arrow or ToolKind.DoubleArrow or ToolKind.Table or ToolKind.Angle;
+            or ToolKind.Arrow or ToolKind.DoubleArrow or ToolKind.Table or ToolKind.Angle or ToolKind.Bucket;
         _shapeButton.Background = shapeActive ? active
             : _submenu == SubmenuKind.Shapes ? open : idle;
         if (_submenu == SubmenuKind.Widths) _widthButton.Background = open;
@@ -662,6 +769,13 @@ public sealed class ToolbarWindow : Window
             btn.BorderThickness = new Thickness(hex == _c.PenColorHex ? 3 : 1);
         foreach (var (width, btn) in _widthButtons)
             btn.Background = width == _c.PenWidth ? active : idle;
+        _syncingWidthSliders = true;
+        foreach (var (slider, valueLabel) in _widthSliders)
+        {
+            slider.Value = Math.Clamp(_c.PenWidth, slider.Minimum, slider.Maximum);
+            valueLabel.Text = $"{slider.Value:0}";
+        }
+        _syncingWidthSliders = false;
         foreach (var (dash, btn) in _dashButtons)
             btn.Background = dash == _c.LineDash ? active : idle;
         if (_tableColsLabel != null) _tableColsLabel.Text = $"橫欄：{_c.TableCols}";
@@ -789,13 +903,13 @@ public sealed class ToolbarWindow : Window
     {
         var drag = new TextBlock
         {
-            Text = "⠿1.0.0",
+            Text = "⠿1.0.1",
             FontSize = 12,
             Foreground = Brushes.Gray,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             Cursor = Cursors.SizeAll,
-            ToolTip = "圖層筆 ChalkLayer 1.0.0（拖曳移動工具列）",
+            ToolTip = "圖層筆 ChalkLayer 1.0.1（拖曳移動工具列）",
         };
         EnableDrag(drag);
         var exit = MakeButton("✕", () => _c.Exit());
@@ -894,6 +1008,70 @@ public sealed class ToolbarWindow : Window
             Margin = new Thickness(8, 0, 0, 0),
         });
         return row;
+    }
+
+    /// <summary>Drawn paint-bucket icon: handle, trapezoid body, paint
+    /// surface and a drip (the 🪣 emoji rendered too plainly).</summary>
+    private static Canvas BucketIcon(double w, double h)
+    {
+        var canvas = new Canvas
+        {
+            Width = w, Height = h,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        double cx = w / 2;
+        var outline = new SolidColorBrush(Color.FromRgb(0x37, 0x47, 0x4F));
+        var body = new SolidColorBrush(Color.FromRgb(0x90, 0xA4, 0xAE));
+        var paint = new SolidColorBrush(Color.FromRgb(0xE5, 0x39, 0x35));
+        // Handle: arc over the top.
+        var handle = new System.Windows.Shapes.Path
+        {
+            Stroke = outline, StrokeThickness = 2.2,
+            Data = new PathGeometry(new[]
+            {
+                new PathFigure(new Point(cx - w * 0.30, h * 0.34), new PathSegment[]
+                {
+                    new ArcSegment(new Point(cx + w * 0.30, h * 0.34),
+                        new Size(w * 0.30, h * 0.34), 0, false,
+                        SweepDirection.Clockwise, true),
+                }, false),
+            }),
+        };
+        canvas.Children.Add(handle);
+        // Body: trapezoid, wider at the top.
+        var bucket = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new(cx - w * 0.34, h * 0.32), new(cx + w * 0.34, h * 0.32),
+                new(cx + w * 0.26, h * 0.94), new(cx - w * 0.26, h * 0.94),
+            },
+            Fill = body, Stroke = outline, StrokeThickness = 2,
+            StrokeLineJoin = PenLineJoin.Round,
+        };
+        canvas.Children.Add(bucket);
+        // Paint surface ellipse at the rim.
+        var surface = new Ellipse
+        {
+            Width = w * 0.68, Height = h * 0.20, Fill = paint,
+            Stroke = outline, StrokeThickness = 1.6,
+        };
+        Canvas.SetLeft(surface, cx - w * 0.34);
+        Canvas.SetTop(surface, h * 0.22);
+        canvas.Children.Add(surface);
+        // Drip running down the front.
+        var drip = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new(cx - 2.5, h * 0.38), new(cx + 2.5, h * 0.38),
+                new(cx + 2.5, h * 0.62), new(cx, h * 0.74), new(cx - 2.5, h * 0.62),
+            },
+            Fill = paint,
+        };
+        canvas.Children.Add(drip);
+        return canvas;
     }
 
     /// <summary>Drawn shape icon (glyphs render at wildly different sizes).</summary>
@@ -1005,7 +1183,52 @@ public sealed class ToolbarWindow : Window
             Focusable = false, // keep keyboard focus on the toolbar window for shortcuts
             Cursor = Cursors.Hand,
         };
-        if (onClick != null) btn.Click += (_, _) => onClick();
+        if (onClick != null)
+        {
+            // Touch directly, not via promoted mouse Click: on the big
+            // touchscreen a tap on these small buttons often drifted outside
+            // the bounds before release (cancelling Click) or waited on
+            // press-and-hold recognition, so the panel needed many taps or a
+            // long press (2026-12-28 field report; writing itself was fine).
+            // Capture the touch and fire on release wherever the finger is.
+            bool touchPressed = false;
+            long lastTouchFireTick = 0;
+            btn.Click += (_, _) =>
+            {
+                // A touch tap sometimes still promotes to a mouse Click
+                // despite Handled, firing the action twice: a submenu toggle
+                // then opens and instantly closes (2026-12-28 field report:
+                // 「更多」 sometimes opens, sometimes vanishes at once).
+                // Ignore Clicks that follow a touch fire within 800ms.
+                if (Environment.TickCount64 - lastTouchFireTick < 800) return;
+                onClick();
+            };
+            btn.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (Environment.TickCount64 - lastTouchFireTick < 800)
+                    e.Handled = true; // promoted mouse press after a touch tap
+            };
+            btn.PreviewTouchDown += (_, e) =>
+            {
+                if (!btn.IsEnabled) return;
+                touchPressed = true;
+                btn.CaptureTouch(e.TouchDevice);
+                e.Handled = true;
+            };
+            btn.PreviewTouchUp += (_, e) =>
+            {
+                if (!touchPressed) return;
+                touchPressed = false;
+                btn.ReleaseTouchCapture(e.TouchDevice);
+                e.Handled = true;
+                if (btn.IsEnabled)
+                {
+                    lastTouchFireTick = Environment.TickCount64;
+                    onClick();
+                }
+            };
+            btn.LostTouchCapture += (_, _) => touchPressed = false;
+        }
         return btn;
     }
 

@@ -12,6 +12,8 @@ public sealed class StrokeData
 {
     public List<Point> Points { get; set; } = new();
     public string ColorHex { get; set; } = "#FF0000";
+    /// <summary>Bucket fill colour for closed shapes; empty = no fill.</summary>
+    public string FillColorHex { get; set; } = "";
     public double Width { get; set; } = 6;
     public bool Highlighter { get; set; }
     public ShapeKind Shape { get; set; } = ShapeKind.Freehand;
@@ -32,6 +34,7 @@ public sealed class StrokeData
     {
         Points = new List<Point>(Points),
         ColorHex = ColorHex,
+        FillColorHex = FillColorHex,
         Width = Width,
         Highlighter = Highlighter,
         Shape = Shape,
