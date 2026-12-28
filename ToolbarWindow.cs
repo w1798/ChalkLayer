@@ -619,8 +619,8 @@ public sealed class ToolbarWindow : Window
                 // right column 匯出（筆跡）/隱藏/操作保留/黑板底色/黑板模式.
                 moreGrid.Children.Add(SubmenuButton("📸　匯出PNG（畫面）",
                     () => { CloseSubmenu(); _c.ExportScreenPng(); }));
-                moreGrid.Children.Add(SubmenuButton("🖼　匯出筆跡檔",
-                    () => { CloseSubmenu(); _c.ExportPng(); }));
+                moreGrid.Children.Add(SubmenuButton("📤　匯出筆跡檔",
+                    () => { CloseSubmenu(); _c.SaveSession(); }));
                 _smoothingButton = SubmenuButton("〰　筆跡平滑：強", () => _c.CycleSmoothing());
                 moreGrid.Children.Add(_smoothingButton);
                 _hideButton = SubmenuButton("👁　隱藏書寫層", () => _c.ToggleOverlayVisible());
