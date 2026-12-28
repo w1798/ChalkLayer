@@ -550,6 +550,33 @@ public sealed class Controller
         timer.Start();
     }
 
+    /// <summary>Import a PNG/JPG picture as the current page's background
+    /// (shown under the ink; not editable).</summary>
+    public void ImportPng() => WithOperateMode(ImportPngCore);
+
+    private void ImportPngCore()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "匯入 PNG 圖片（當本頁背景）",
+            Filter = "圖片|*.png;*.jpg;*.jpeg;*.bmp",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+        };
+        if (dialog.ShowDialog(_toolbar) != true) return;
+        try
+        {
+            CurrentPage.BackgroundImageBase64 =
+                Convert.ToBase64String(File.ReadAllBytes(dialog.FileName));
+            _canvas.RefreshBackground();
+            RefreshToolbar();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(_toolbar, $"匯入失敗：{ex.Message}", "圖層筆",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     public void SaveSession() => WithOperateMode(SaveSessionCore);
 
     private void SaveSessionCore()

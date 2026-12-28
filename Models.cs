@@ -93,12 +93,16 @@ public sealed class PageData
     public bool Blackboard { get; set; }
     /// <summary>Blackboard background colour (black / white / eye-care tints).</summary>
     public string BlackboardColorHex { get; set; } = "#1B2A24"; // 深綠 (default since 1.0.2)
+    /// <summary>Imported PNG shown as this page's background picture
+    /// (base64; empty = none). Not editable ink.</summary>
+    public string BackgroundImageBase64 { get; set; } = "";
 
     public PageData Clone() => new()
     {
         Strokes = Strokes.Select(s => s.Clone()).ToList(),
         Blackboard = Blackboard,
         BlackboardColorHex = BlackboardColorHex,
+        BackgroundImageBase64 = BackgroundImageBase64,
     };
 }
 

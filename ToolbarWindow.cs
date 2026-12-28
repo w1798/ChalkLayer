@@ -181,10 +181,10 @@ public sealed class ToolbarWindow : Window
             StripButton("↩", "", () => _c.Undo(), height: 34, tooltip: "復原"),
             StripButton("↪", "", () => _c.Redo(), height: 34, tooltip: "重做")));
         stack.Children.Add(HalfRow(
-            StripButton("📤", "匯出", () => { CloseSubmenu(); _c.SaveSession(); },
-                height: 40, tooltip: "匯出筆跡檔（.ink.json）"),
-            StripButton("📥", "匯入", () => { CloseSubmenu(); _c.LoadSession(); },
-                height: 40, tooltip: "匯入筆跡檔")));
+            StripButton("📤", "匯出", () => { CloseSubmenu(); _c.ExportScreenPng(); },
+                height: 40, tooltip: "匯出含背景的 PNG"),
+            StripButton("📥", "匯入", () => { CloseSubmenu(); _c.ImportPng(); },
+                height: 40, tooltip: "匯入 PNG 圖片當背景")));
         stack.Children.Add(_moreButton);
         stack.Children.Add(StripButton("", "收合", () => SetExpanded(false), height: 38, labelSize: 16));
 
@@ -615,12 +615,12 @@ public sealed class ToolbarWindow : Window
                 _submenuTitle.Text = "圖層筆 ChalkLayer 1.0.2";
                 var moreGrid = new UniformGrid { Columns = 2 };
                 // Row-major fill; order set by the user 2026-12-28:
-                // left column 匯出（畫面）/平滑/全選/清除/結束，
-                // right column 匯出（筆跡）/隱藏/操作保留/黑板底色/黑板模式.
-                moreGrid.Children.Add(SubmenuButton("📸　匯出PNG（畫面）",
-                    () => { CloseSubmenu(); _c.ExportScreenPng(); }));
-                moreGrid.Children.Add(SubmenuButton("📤　匯出筆跡檔",
+                // left column 匯出黑板筆跡/平滑/全選/清除/結束，
+                // right column 匯入黑板筆跡/隱藏/操作保留/黑板底色/黑板模式.
+                moreGrid.Children.Add(SubmenuButton("📤　匯出黑板筆跡",
                     () => { CloseSubmenu(); _c.SaveSession(); }));
+                moreGrid.Children.Add(SubmenuButton("📥　匯入黑板筆跡",
+                    () => { CloseSubmenu(); _c.LoadSession(); }));
                 _smoothingButton = SubmenuButton("〰　筆跡平滑：強", () => _c.CycleSmoothing());
                 moreGrid.Children.Add(_smoothingButton);
                 _hideButton = SubmenuButton("👁　隱藏書寫層", () => _c.ToggleOverlayVisible());

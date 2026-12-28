@@ -84,6 +84,55 @@ public sealed class InkCanvas : FrameworkElement
 
     // Cache of finished strokes so writing never redraws the whole page.
     private RenderTargetBitmap? _cache;
+    private string _bgBase64 = "";
+    private BitmapImage? _bgImage;
+
+    /// <summary>Decoded background picture for a page (null = none).</summary>
+    private static BitmapImage? DecodeBackground(string base64)
+    {
+        if (string.IsNullOrEmpty(base64)) return null;
+        try
+        {
+            var img = new BitmapImage();
+            using var ms = new MemoryStream(Convert.FromBase64String(base64));
+            img.BeginInit();
+            img.CacheOption = BitmapCacheOption.OnLoad;
+            img.StreamSource = ms;
+            img.EndInit();
+            img.Freeze();
+            return img;
+        }
+        catch { return null; }
+    }
+
+    private BitmapImage? BackgroundImage
+    {
+        get
+        {
+            if (_bgBase64 != Page.BackgroundImageBase64)
+            {
+                _bgBase64 = Page.BackgroundImageBase64;
+                _bgImage = DecodeBackground(_bgBase64);
+            }
+            return _bgImage;
+        }
+    }
+
+    /// <summary>Draw the background picture fitted (aspect kept, centred).</summary>
+    private static void DrawBackground(DrawingContext dc, BitmapImage? img, double w, double h)
+    {
+        if (img == null || img.PixelWidth == 0 || img.PixelHeight == 0) return;
+        double scale = Math.Min(w / img.PixelWidth, h / img.PixelHeight);
+        double dw = img.PixelWidth * scale, dh = img.PixelHeight * scale;
+        dc.DrawImage(img, new Rect((w - dw) / 2, (h - dh) / 2, dw, dh));
+    }
+
+    public void RefreshBackground()
+    {
+        _bgBase64 = "\0"; // force re-decode
+        _cacheDirty = true;
+        InvalidateVisual();
+    }
     private bool _cacheDirty = true;
 
     // The in-progress stroke lives in its own DrawingVisual child. Updating
@@ -159,6 +208,7 @@ public sealed class InkCanvas : FrameworkElement
         using (var dc = visual.RenderOpen())
         {
             dc.PushTransform(new ScaleTransform(dpi.DpiScaleX, dpi.DpiScaleY));
+            DrawBackground(dc, BackgroundImage, ActualWidth, ActualHeight);
             foreach (var stroke in Page.Strokes) DrawStroke(dc, stroke, Smoothing);
             dc.Pop();
         }
@@ -793,6 +843,7 @@ public sealed class InkCanvas : FrameworkElement
                 ? new SolidColorBrush((Color)ColorConverter.ConvertFromString(page.BlackboardColorHex))
                 : Brushes.White;
             dc.DrawRectangle(bg, null, new Rect(0, 0, thumbWidth, thumbHeight));
+            DrawBackground(dc, DecodeBackground(page.BackgroundImageBase64), thumbWidth, thumbHeight);
             dc.PushTransform(new ScaleTransform(scale, scale));
             foreach (var stroke in page.Strokes)
             {
@@ -1579,6 +1630,7 @@ public sealed class InkCanvas : FrameworkElement
                 ? new SolidColorBrush((Color)ColorConverter.ConvertFromString(blackboardColorHex))
                 : Brushes.Transparent,
                 null, new Rect(0, 0, w, h));
+            DrawBackground(dc, BackgroundImage, w, h);
             foreach (var stroke in Page.Strokes) DrawStroke(dc, stroke, Smoothing);
         }
         var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
