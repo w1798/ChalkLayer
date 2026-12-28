@@ -9,7 +9,7 @@ using System.Windows.Shapes;
 namespace ChalkLayer;
 
 /// <summary>
-/// Floating toolbar (v1.0.1, Pointofix-style compact strip).
+/// Floating toolbar (v1.0.1, compact strip).
 /// Collapsed it is a small draggable circle showing the current mode.
 /// Expanded it is a narrow vertical strip (~78px) with only the everyday
 /// tools; less-used groups （圖形／顏色／粗細／更多） open a small submenu
