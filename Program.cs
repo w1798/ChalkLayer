@@ -13,7 +13,7 @@ using Microsoft.Win32;
 namespace ChalkLayer;
 
 /// <summary>
-/// 圖層筆 (ChalkLayer) 1.0.1
+/// 圖層筆 (ChalkLayer) 1.0.2
 /// Transparent annotation overlay for teaching on a large touchscreen:
 /// write over any e-book / PPT / PDF, switch to operate mode to flip pages.
 /// Clean-room implementation; no third-party code or assets.

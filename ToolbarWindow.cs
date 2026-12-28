@@ -9,7 +9,7 @@ using System.Windows.Shapes;
 namespace ChalkLayer;
 
 /// <summary>
-/// Floating toolbar (v1.0.1, compact strip).
+/// Floating toolbar (v1.0.2, compact strip).
 /// Collapsed it is a small draggable circle showing the current mode.
 /// Expanded it is a narrow vertical strip (~78px) with only the everyday
 /// tools; less-used groups （圖形／顏色／粗細／更多） open a small submenu
@@ -155,10 +155,10 @@ public sealed class ToolbarWindow : Window
             // ignoring it still leaves the eraser active, not the pen.
             _c.SetEraserMode(_c.EraserMode);
             ToggleSubmenu(SubmenuKind.Eraser);
-        }, height: 44, iconColor: "#EC407A", tooltip: "橡皮擦");
+        }, height: 44, iconColor: "#F9A825", tooltip: "橡皮擦");
         _toolButtons[ToolKind.Eraser] = _eraserButton;
         stack.Children.Add(HalfRow(
-            ToolStripButton("🖍", "螢光筆", ToolKind.Highlighter, "#F9A825"),
+            ToolStripButton("🖍", "螢光筆", ToolKind.Highlighter, "#EC407A"),
             _eraserButton));
         var lassoButton = StripButton("⬚", "", () =>
         {
@@ -305,7 +305,7 @@ public sealed class ToolbarWindow : Window
         SubmenuKind.Pages => 356,
         // Two-column submenus: wider but half the height on the big screen.
         SubmenuKind.Shapes or SubmenuKind.Colors or SubmenuKind.More
-            or SubmenuKind.Selection => 340,
+            or SubmenuKind.Selection => 392,
         _ => SubmenuWidth,
     };
 
@@ -351,6 +351,7 @@ public sealed class ToolbarWindow : Window
 
         _submenuPanel.Width = subWidth;
         BuildSubmenu(kind);
+        RefreshState(); // set final labels before first render (no flicker)
         _submenuPanel.Visibility = Visibility.Visible;
         LayoutColumns();
         UpdateLayout();
@@ -383,38 +384,25 @@ public sealed class ToolbarWindow : Window
         {
             case SubmenuKind.Shapes:
                 _submenuTitle.Text = "圖形（拖曳畫出）";
+                // Single two-column grid; layout set by the user 2026-12-28.
                 var shapeGrid = new UniformGrid { Columns = 2 };
-                foreach (var (label, tool) in new[]
-                {
-                    ("直線", ToolKind.Line),
-                    ("矩形", ToolKind.Rectangle),
-                    ("正方形", ToolKind.Square),
-                    ("正三角形", ToolKind.Triangle),
-                    ("橢圓", ToolKind.Ellipse),
-                    ("正圓", ToolKind.Circle),
-                    ("正圓＋圓心", ToolKind.CircleCenter),
-                    ("角度", ToolKind.Angle),
-                    ("箭頭線", ToolKind.Arrow),
-                    ("雙箭頭線", ToolKind.DoubleArrow),
-                })
+                Button ShapeBtn(string label, ToolKind tool)
                 {
                     var btn = SubmenuButton(label, () => { CloseSubmenu(); _c.SetTool(tool); });
                     btn.Content = IconLabel(tool, label);
                     _toolButtons[tool] = btn;
-                    shapeGrid.Children.Add(btn);
+                    return btn;
                 }
-                _submenuContent.Children.Add(shapeGrid);
-                // Table: set rows x columns, then drag the table out.
-                _submenuContent.Children.Add(StepperRow("橫欄",
+                shapeGrid.Children.Add(ShapeBtn("直線", ToolKind.Line));
+                shapeGrid.Children.Add(ShapeBtn("矩形", ToolKind.Rectangle));
+                shapeGrid.Children.Add(ShapeBtn("正方形", ToolKind.Square));
+                shapeGrid.Children.Add(ShapeBtn("正三角形", ToolKind.Triangle));
+                shapeGrid.Children.Add(ShapeBtn("橢圓", ToolKind.Ellipse));
+                shapeGrid.Children.Add(ShapeBtn("正圓", ToolKind.Circle));
+                shapeGrid.Children.Add(ShapeBtn("正圓＋圓心", ToolKind.CircleCenter));
+                shapeGrid.Children.Add(ShapeBtn("角度", ToolKind.Angle));
+                shapeGrid.Children.Add(StepperRow("橫欄",
                     () => _tableColsLabel = new TextBlock(), isRows: false));
-                _submenuContent.Children.Add(StepperRow("直列",
-                    () => _tableRowsLabel = new TextBlock(), isRows: true));
-                var tableBucketGrid = new UniformGrid { Columns = 2 };
-                var tableBtn = SubmenuButton("表格（拖曳）",
-                    () => { CloseSubmenu(); _c.SetTool(ToolKind.Table); });
-                tableBtn.Content = IconLabel(ToolKind.Table, "表格（拖曳）");
-                _toolButtons[ToolKind.Table] = tableBtn;
-                tableBucketGrid.Children.Add(tableBtn);
                 var bucketBtn = SubmenuButton("油漆桶",
                     () => { CloseSubmenu(); _c.SetTool(ToolKind.Bucket); });
                 var bucketRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -428,8 +416,13 @@ public sealed class ToolbarWindow : Window
                 bucketBtn.Content = bucketRow;
                 bucketBtn.ToolTip = "點圖形工具畫的形狀填色";
                 _toolButtons[ToolKind.Bucket] = bucketBtn;
-                tableBucketGrid.Children.Add(bucketBtn);
-                _submenuContent.Children.Add(tableBucketGrid);
+                shapeGrid.Children.Add(bucketBtn);
+                shapeGrid.Children.Add(StepperRow("直列",
+                    () => _tableRowsLabel = new TextBlock(), isRows: true));
+                shapeGrid.Children.Add(ShapeBtn("箭頭線", ToolKind.Arrow));
+                shapeGrid.Children.Add(ShapeBtn("表格（拖曳）", ToolKind.Table));
+                shapeGrid.Children.Add(ShapeBtn("雙箭頭線", ToolKind.DoubleArrow));
+                _submenuContent.Children.Add(shapeGrid);
                 break;
 
             case SubmenuKind.Colors:
@@ -619,31 +612,34 @@ public sealed class ToolbarWindow : Window
                 break;
 
             case SubmenuKind.More:
-                _submenuTitle.Text = "圖層筆 ChalkLayer 1.0.1";
+                _submenuTitle.Text = "圖層筆 ChalkLayer 1.0.2";
                 var moreGrid = new UniformGrid { Columns = 2 };
-                moreGrid.Children.Add(SubmenuButton("🖼　匯出PNG（筆跡）",
-                    () => { CloseSubmenu(); _c.ExportPng(); }));
+                // Row-major fill; order set by the user 2026-12-28:
+                // left column 匯出（畫面）/平滑/全選/清除/結束，
+                // right column 匯出（筆跡）/隱藏/操作保留/黑板底色/黑板模式.
                 moreGrid.Children.Add(SubmenuButton("📸　匯出PNG（畫面）",
                     () => { CloseSubmenu(); _c.ExportScreenPng(); }));
-                _hideButton = SubmenuButton("隱藏書寫層", () => _c.ToggleOverlayVisible());
-                moreGrid.Children.Add(_hideButton);
-                _smoothingButton = SubmenuButton("筆跡平滑：強", () => _c.CycleSmoothing());
+                moreGrid.Children.Add(SubmenuButton("🖼　匯出筆跡檔",
+                    () => { CloseSubmenu(); _c.ExportPng(); }));
+                _smoothingButton = SubmenuButton("〰　筆跡平滑：強", () => _c.CycleSmoothing());
                 moreGrid.Children.Add(_smoothingButton);
-                _operateInkButton = SubmenuButton("操作時保留書寫層", () => _c.ToggleKeepInkInOperate());
-                moreGrid.Children.Add(_operateInkButton);
+                _hideButton = SubmenuButton("👁　隱藏書寫層", () => _c.ToggleOverlayVisible());
+                moreGrid.Children.Add(_hideButton);
                 moreGrid.Children.Add(SubmenuButton("◎　全選筆跡",
                     () => { CloseSubmenu(); _c.SelectAll(); }));
+                _operateInkButton = SubmenuButton("☐　操作時保留書寫層", () => _c.ToggleKeepInkInOperate());
+                moreGrid.Children.Add(_operateInkButton);
                 moreGrid.Children.Add(SubmenuButton("🗑　清除本頁",
                     () => { CloseSubmenu(); _c.ClearPage(); }));
+                _blackboardColorButton = SubmenuButton("🎨　黑板底色：深綠",
+                    () => _c.CycleBlackboardColor());
+                moreGrid.Children.Add(_blackboardColorButton);
                 var exit = SubmenuButton("✕　結束程式", () => { CloseSubmenu(); _c.Exit(); });
                 exit.FontWeight = FontWeights.Bold;
                 exit.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
                 moreGrid.Children.Add(exit);
-                _blackboardButton = SubmenuButton("黑板模式", () => _c.ToggleBlackboard());
+                _blackboardButton = SubmenuButton("⬛　黑板模式", () => _c.ToggleBlackboard());
                 moreGrid.Children.Add(_blackboardButton);
-                _blackboardColorButton = SubmenuButton("黑板底色：黑",
-                    () => _c.CycleBlackboardColor());
-                moreGrid.Children.Add(_blackboardColorButton);
                 _submenuContent.Children.Add(moreGrid);
                 break;
 
@@ -651,8 +647,8 @@ public sealed class ToolbarWindow : Window
                 _submenuTitle.Text = "橡皮擦（三種）";
                 foreach (var (label, mode) in new[]
                 {
-                    ("✂　精準擦（畫到才擦）", EraserMode.Precise),
-                    ("⬚　區塊擦（框內擦掉）", EraserMode.Block),
+                    ("🧽　皮擦（畫到才擦）", EraserMode.Precise),
+                    ("⬚　區擦（框內擦掉）", EraserMode.Block),
                     ("🎯　點擦（連同色一起擦）", EraserMode.Connected),
                 })
                 {
@@ -793,11 +789,11 @@ public sealed class ToolbarWindow : Window
         if (_eraserButton != null)
             _eraserButton.Content = TwoLine("🧽", _c.EraserMode switch
             {
-                EraserMode.Block => "區塊",
+                EraserMode.Block => "區擦",
                 EraserMode.Connected => "點擦",
-                _ => "精準",
+                _ => "皮擦",
             }, 16, 11, iconColor: new SolidColorBrush(
-                (Color)ColorConverter.ConvertFromString("#EC407A")));
+                (Color)ColorConverter.ConvertFromString("#F9A825")));
         if (_pasteButton != null)
             _pasteButton.IsEnabled = _c.ClipboardCount > 0;
         if (_submenu == SubmenuKind.Selection)
@@ -903,13 +899,13 @@ public sealed class ToolbarWindow : Window
     {
         var drag = new TextBlock
         {
-            Text = "⠿1.0.1",
+            Text = "⠿1.0.2",
             FontSize = 12,
             Foreground = Brushes.Gray,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             Cursor = Cursors.SizeAll,
-            ToolTip = "圖層筆 ChalkLayer 1.0.1（拖曳移動工具列）",
+            ToolTip = "圖層筆 ChalkLayer 1.0.2（拖曳移動工具列）",
         };
         EnableDrag(drag);
         var exit = MakeButton("✕", () => _c.Exit());
@@ -990,9 +986,9 @@ public sealed class ToolbarWindow : Window
     {
         var btn = MakeButton(text, onClick);
         btn.Height = 44;
-        btn.FontSize = 15;
+        btn.FontSize = 14;
         btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-        btn.Padding = new Thickness(10, 0, 4, 0);
+        btn.Padding = new Thickness(8, 0, 2, 0);
         return btn;
     }
 

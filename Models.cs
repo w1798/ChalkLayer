@@ -92,7 +92,7 @@ public sealed class PageData
     public List<StrokeData> Strokes { get; set; } = new();
     public bool Blackboard { get; set; }
     /// <summary>Blackboard background colour (black / white / eye-care tints).</summary>
-    public string BlackboardColorHex { get; set; } = "#141414";
+    public string BlackboardColorHex { get; set; } = "#1B2A24"; // 深綠 (default since 1.0.2)
 
     public PageData Clone() => new()
     {
