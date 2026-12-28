@@ -634,12 +634,14 @@ public sealed class ToolbarWindow : Window
                 _blackboardColorButton = SubmenuButton("🎨　黑板底色：深綠",
                     () => _c.CycleBlackboardColor());
                 moreGrid.Children.Add(_blackboardColorButton);
+                moreGrid.Children.Add(SubmenuButton("🖼　移除背景圖",
+                    () => { CloseSubmenu(); _c.RemoveBackgroundImage(); }));
+                _blackboardButton = SubmenuButton("⬛　黑板模式", () => _c.ToggleBlackboard());
+                moreGrid.Children.Add(_blackboardButton);
                 var exit = SubmenuButton("✕　結束程式", () => { CloseSubmenu(); _c.Exit(); });
                 exit.FontWeight = FontWeights.Bold;
                 exit.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
                 moreGrid.Children.Add(exit);
-                _blackboardButton = SubmenuButton("⬛　黑板模式", () => _c.ToggleBlackboard());
-                moreGrid.Children.Add(_blackboardButton);
                 _submenuContent.Children.Add(moreGrid);
                 break;
 

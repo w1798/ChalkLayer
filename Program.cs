@@ -294,20 +294,20 @@ public sealed class Controller
     public void SetColor(string hex)
     {
         _canvas.PenColorHex = hex;
-        if (_canvas.Tool == ToolKind.Eraser) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
     }
     public void SetWidth(double width)
     {
         _canvas.PenWidth = width;
-        if (_canvas.Tool == ToolKind.Eraser) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
     }
     public int LineDash => _canvas.LineDash;
     public void SetDash(int dash)
     {
         _canvas.LineDash = dash;
-        if (_canvas.Tool == ToolKind.Eraser) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
     }
     public int TableRows => _canvas.TableRows;
@@ -575,6 +575,13 @@ public sealed class Controller
             MessageBox.Show(_toolbar, $"匯入失敗：{ex.Message}", "圖層筆",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    public void RemoveBackgroundImage()
+    {
+        CurrentPage.BackgroundImageBase64 = "";
+        _canvas.RefreshBackground();
+        RefreshToolbar();
     }
 
     public void SaveSession() => WithOperateMode(SaveSessionCore);
