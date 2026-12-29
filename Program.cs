@@ -26,6 +26,7 @@ public static class Program
         // Single instance: a second launch exits silently, no message.
         using var mutex = new Mutex(true, @"Local\ChalkLayer.SingleInstance", out bool createdNew);
         if (!createdNew) return;
+        Lang.Load();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var controller = new Controller();
         controller.Start();
@@ -42,7 +43,7 @@ public sealed class Controller
     private bool _writeMode;
     private bool _overlayVisible = true;
     // By default the ink layer disappears in operate mode; keeping it is an
-    // opt-in toggle in the panel （操作時保留書寫層）, off unless selected.
+    // opt-in toggle in the panel （操作時保留書寫圖層）, off unless selected.
     private bool _keepInkInOperate;
 
     private readonly Stack<List<StrokeData>> _undo = new();
@@ -74,10 +75,16 @@ public sealed class Controller
         _canvas.BeforeChange += PushUndoSnapshot;
         // Writing with a submenu still open (e.g. eraser choices ignored)
         // closes it; the selection submenu stays for its actions.
-        // No BringToFront here: the toolbar is topmost and the overlay is
-        // not (write mode), so it cannot be buried; toggling Topmost on
-        // every stroke start only added z-order churn and start lag.
-        _canvas.InputBegan += () => _toolbar?.CloseSubmenuForWriting();
+        // Reassert z-order on stroke start: occasionally (language switch
+        // rebuilding the toolbar, another topmost app, mode flips) the
+        // overlay ends up above the toolbar and ink draws over the panel.
+        // Cheap SetWindowPos only, no Topmost toggle (that caused lag).
+        _canvas.InputBegan += () =>
+        {
+            if (_writeMode && _overlay.Topmost) _overlay.Topmost = false;
+            if (_toolbar != null) Native.BringToFrontNoActivate(_toolbar);
+            _toolbar?.CloseSubmenuForWriting();
+        };
         _canvas.SelectionChanged += () =>
         {
             RefreshToolbar();
@@ -98,7 +105,7 @@ public sealed class Controller
 
         _overlay = new Window
         {
-            Title = "圖層筆",
+            Title = Lang.T("圖層筆", "ChalkLayer"),
             WindowStyle = WindowStyle.None,
             AllowsTransparency = true,
             Background = NearTransparent,
@@ -199,7 +206,7 @@ public sealed class Controller
         _canvas.IsHitTestVisible = _writeMode;
         _overlay.Cursor = _writeMode ? Cursors.Cross : Cursors.Arrow;
         // In operate mode the ink layer disappears unless the teacher has
-        // turned on 操作時保留書寫層 in the panel.
+        // turned on 操作時保留書寫圖層 in the panel.
         bool showOverlay = _overlayVisible && (_writeMode || _keepInkInOperate);
         if (showOverlay)
         {
@@ -250,6 +257,8 @@ public sealed class Controller
     public void OnToolbarExpanded()
     {
         _canvas.Tool = ToolKind.Pen;
+        _canvas.PenKind = ToolKind.Pen;
+        _lastPenTool = ToolKind.Pen;
         _canvas.ClearSelection();
         if (!_writeMode) SetWriteMode(true, collapse: false);
         else RefreshToolbar();
@@ -260,7 +269,10 @@ public sealed class Controller
     public void SetTool(ToolKind tool)
     {
         if (tool is ToolKind.Pen or ToolKind.Fountain or ToolKind.Highlighter)
+        {
             _lastPenTool = tool;
+            _canvas.PenKind = tool;
+        }
         _canvas.Tool = tool;
         if (tool != ToolKind.Lasso) _canvas.ClearSelection();
         RefreshToolbar();
@@ -382,8 +394,42 @@ public sealed class Controller
         ("護眼米", "#F5EEDD"), ("護眼綠", "#DCE8D4"),
     };
 
-    public string BlackboardColorName =>
-        BlackboardColors.FirstOrDefault(c => c.Hex == CurrentPage.BlackboardColorHex).Name ?? "黑";
+    public string BlackboardColorName
+    {
+        get
+        {
+            string name = BlackboardColors.FirstOrDefault(
+                c => c.Hex == CurrentPage.BlackboardColorHex).Name ?? "黑";
+            return Lang.English ? name switch
+            {
+                "深綠" => "Dark green", "白" => "White",
+                "護眼米" => "Cream", "護眼綠" => "Pale green", _ => "Black",
+            } : name;
+        }
+    }
+
+    /// <summary>Switch UI language and rebuild the toolbar in place.</summary>
+    public void ToggleLanguage()
+    {
+        // Capture strip position BEFORE flipping: submenu width differs by
+        // language, so StripLeft computed after the flip would be off.
+        double left = _toolbar.StripLeft, top = _toolbar.Top;
+        Lang.English = !Lang.English;
+        Lang.Save();
+        var old = _toolbar;
+        _toolbar = new ToolbarWindow(this);
+        _toolbar.KeyDown += OnKeyDown;
+        _toolbar.Left = left;
+        _toolbar.Top = top;
+        _toolbar.Show();
+        _toolbar.SetExpanded(true);
+        _toolbar.Left = left;
+        _toolbar.Top = top;
+        _toolbar.KeepOnScreenPublic();
+        _toolbar.BringToFront();
+        old.Close();
+        RefreshToolbar();
+    }
 
     public void ToggleBlackboard()
     {
@@ -464,8 +510,8 @@ public sealed class Controller
     private void ClearPageCore()
     {
         if (CurrentPage.Strokes.Count == 0) return;
-        var answer = MessageBox.Show(_toolbar, "清除本頁所有筆跡？（清除後可用「復原」救回）",
-            "圖層筆", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        var answer = MessageBox.Show(_toolbar, Lang.T("清除本頁所有筆跡？（清除後可用「復原」救回）", "Clear all ink on this page? (Undo can restore)"),
+            Lang.T("圖層筆", "ChalkLayer"), MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
         PushUndoSnapshot();
         _canvas.ClearSelection();
@@ -481,9 +527,9 @@ public sealed class Controller
     {
         var dialog = new SaveFileDialog
         {
-            Title = "匯出本頁筆跡 PNG",
-            Filter = "PNG 圖片|*.png",
-            FileName = $"圖層筆-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png",
+            Title = Lang.T("匯出本頁筆跡 PNG", "Export page ink PNG"),
+            Filter = Lang.T("PNG 圖片|*.png", "PNG image|*.png"),
+            FileName = Lang.T($"圖層筆-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png", $"ChalkLayer-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmm}.png"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
@@ -491,11 +537,11 @@ public sealed class Controller
         {
             _canvas.ExportPng(dialog.FileName,
                 CurrentPage.Blackboard ? CurrentPage.BlackboardColorHex : null);
-            MessageBox.Show(_toolbar, $"已匯出：{dialog.FileName}", "圖層筆");
+            MessageBox.Show(_toolbar, Lang.T($"已匯出：{dialog.FileName}", $"Exported: {dialog.FileName}"), Lang.T("圖層筆", "ChalkLayer"));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_toolbar, $"匯出失敗：{ex.Message}", "圖層筆", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(_toolbar, Lang.T($"匯出失敗：{ex.Message}", $"Export failed: {ex.Message}"), Lang.T("圖層筆", "ChalkLayer"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -507,9 +553,9 @@ public sealed class Controller
     {
         var dialog = new SaveFileDialog
         {
-            Title = "匯出 PNG（含目前畫面）",
-            Filter = "PNG 圖片|*.png",
-            FileName = $"圖層筆-畫面-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png",
+            Title = Lang.T("匯出 PNG（含目前畫面）", "Export PNG (with screen)"),
+            Filter = Lang.T("PNG 圖片|*.png", "PNG image|*.png"),
+            FileName = Lang.T($"圖層筆-畫面-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png", $"ChalkLayer-screen-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmm}.png"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
@@ -530,20 +576,20 @@ public sealed class Controller
                 int w = (int)Math.Round(SystemParameters.PrimaryScreenWidth * scale);
                 int h = (int)Math.Round(SystemParameters.PrimaryScreenHeight * scale);
                 var shot = Native.CapturePrimaryScreen(w, h)
-                    ?? throw new InvalidOperationException("螢幕擷取失敗");
+                    ?? throw new InvalidOperationException(Lang.T("螢幕擷取失敗", "Screen capture failed"));
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(shot));
                 using var fs = new FileStream(path, FileMode.Create);
                 encoder.Save(fs);
                 if (wasVisible) _toolbar.Show();
                 ApplyMode();
-                MessageBox.Show(_toolbar, $"已匯出：{path}", "圖層筆");
+                MessageBox.Show(_toolbar, Lang.T($"已匯出：{path}", $"Exported: {path}"), Lang.T("圖層筆", "ChalkLayer"));
             }
             catch (Exception ex)
             {
                 if (wasVisible) _toolbar.Show();
                 ApplyMode();
-                MessageBox.Show(_toolbar, $"匯出失敗：{ex.Message}", "圖層筆",
+                MessageBox.Show(_toolbar, Lang.T($"匯出失敗：{ex.Message}", $"Export failed: {ex.Message}"), Lang.T("圖層筆", "ChalkLayer"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         };
@@ -558,8 +604,8 @@ public sealed class Controller
     {
         var dialog = new OpenFileDialog
         {
-            Title = "匯入 PNG 圖片（當本頁背景）",
-            Filter = "圖片|*.png;*.jpg;*.jpeg;*.bmp",
+            Title = Lang.T("匯入 PNG 圖片（當本頁背景）", "Import PNG (page background)"),
+            Filter = Lang.T("圖片|*.png;*.jpg;*.jpeg;*.bmp", "Images|*.png;*.jpg;*.jpeg;*.bmp"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
@@ -572,7 +618,7 @@ public sealed class Controller
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_toolbar, $"匯入失敗：{ex.Message}", "圖層筆",
+            MessageBox.Show(_toolbar, Lang.T($"匯入失敗：{ex.Message}", $"Import failed: {ex.Message}"), Lang.T("圖層筆", "ChalkLayer"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -590,9 +636,9 @@ public sealed class Controller
     {
         var dialog = new SaveFileDialog
         {
-            Title = "儲存筆跡檔",
-            Filter = "筆跡檔（圖層筆）|*.ink.json",
-            FileName = $"圖層筆-{DateTime.Now:yyyyMMdd-HHmm}.ink.json",
+            Title = Lang.T("儲存筆跡檔", "Save ink file"),
+            Filter = Lang.T("筆跡檔（圖層筆）|*.ink.json", "Ink file (ChalkLayer)|*.ink.json"),
+            FileName = Lang.T($"圖層筆-{DateTime.Now:yyyyMMdd-HHmm}.ink.json", $"ChalkLayer-{DateTime.Now:yyyyMMdd-HHmm}.ink.json"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
@@ -600,11 +646,11 @@ public sealed class Controller
         {
             var session = new SessionData { CurrentPage = _pageIndex, Pages = _pages };
             File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(session));
-            MessageBox.Show(_toolbar, $"已儲存：{dialog.FileName}", "圖層筆");
+            MessageBox.Show(_toolbar, Lang.T($"已儲存：{dialog.FileName}", $"Saved: {dialog.FileName}"), Lang.T("圖層筆", "ChalkLayer"));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_toolbar, $"儲存失敗：{ex.Message}", "圖層筆", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(_toolbar, Lang.T($"儲存失敗：{ex.Message}", $"Save failed: {ex.Message}"), Lang.T("圖層筆", "ChalkLayer"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -614,22 +660,22 @@ public sealed class Controller
     {
         var dialog = new OpenFileDialog
         {
-            Title = "開啟筆跡檔",
-            Filter = "筆跡檔（圖層筆）|*.ink.json|JSON|*.json",
+            Title = Lang.T("開啟筆跡檔", "Open ink file"),
+            Filter = Lang.T("筆跡檔（圖層筆）|*.ink.json|JSON|*.json", "Ink file (ChalkLayer)|*.ink.json|JSON|*.json"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
         try
         {
             var session = JsonSerializer.Deserialize<SessionData>(File.ReadAllText(dialog.FileName));
-            if (session == null || session.Pages.Count == 0) throw new InvalidDataException("檔案內容不正確");
+            if (session == null || session.Pages.Count == 0) throw new InvalidDataException(Lang.T("檔案內容不正確", "Invalid file content"));
             _pages.Clear();
             _pages.AddRange(session.Pages);
             GoToPage(Math.Clamp(session.CurrentPage, 0, _pages.Count - 1));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_toolbar, $"開啟失敗：{ex.Message}", "圖層筆", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(_toolbar, Lang.T($"開啟失敗：{ex.Message}", $"Open failed: {ex.Message}"), Lang.T("圖層筆", "ChalkLayer"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -654,8 +700,8 @@ public sealed class Controller
     {
         if (_pages.Any(p => p.Strokes.Count > 0))
         {
-            var answer = MessageBox.Show(_toolbar, "結束圖層筆？未儲存的筆跡會消失（可先用「存筆跡檔」保留）。",
-                "圖層筆", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            var answer = MessageBox.Show(_toolbar, Lang.T("結束圖層筆？未儲存的筆跡會消失（可先用「存筆跡檔」保留）。", "Exit ChalkLayer? Unsaved ink will be lost (save ink file first)."),
+                Lang.T("圖層筆", "ChalkLayer"), MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
         }
         Application.Current.Shutdown();

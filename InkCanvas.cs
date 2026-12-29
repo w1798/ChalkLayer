@@ -38,6 +38,9 @@ public sealed class InkCanvas : FrameworkElement
     }
 
     public ToolKind Tool { get; set; } = ToolKind.Pen;
+    /// <summary>Last pen kind chosen (Pen/Fountain/Highlighter); shape tools
+    /// inherit its style, so the highlighter can draw straight lines etc.</summary>
+    public ToolKind PenKind { get; set; } = ToolKind.Pen;
     public EraserMode EraserMode { get; set; } = EraserMode.Precise;
     public string PenColorHex { get; set; } = "#FF0000";
     public double PenWidth { get; set; } = 4; // default: 細3
@@ -339,6 +342,8 @@ public sealed class InkCanvas : FrameworkElement
         if (stroke.Widths.Count == pts.Count && pts.Count > 1)
         {
             // Fountain pen: width varies per point (speed-based, tapered).
+            // Dash/dot: phase advances with arc length so segments join up.
+            double arc = stroke.DashPhase;
             for (int i = 1; i < pts.Count; i++)
             {
                 double w = Math.Max(0.6, (stroke.Widths[i - 1] + stroke.Widths[i]) / 2);
@@ -346,9 +351,18 @@ public sealed class InkCanvas : FrameworkElement
                 {
                     StartLineCap = PenLineCap.Round,
                     EndLineCap = PenLineCap.Round,
+                    DashCap = PenLineCap.Round,
+                    DashStyle = stroke.Dash switch
+                    {
+                        1 => new DashStyle(new DoubleCollection { 2, 2 }, arc / w),
+                        2 => new DashStyle(new DoubleCollection { 0, 2 }, arc / w),
+                        _ => DashStyles.Solid,
+                    },
                 };
                 segPen.Freeze();
                 dc.DrawLine(segPen, pts[i - 1], pts[i]);
+                double dx = pts[i].X - pts[i - 1].X, dy = pts[i].Y - pts[i - 1].Y;
+                arc += Math.Sqrt(dx * dx + dy * dy);
             }
             return;
         }
@@ -576,14 +590,17 @@ public sealed class InkCanvas : FrameworkElement
             ToolKind.Angle => ShapeKind.Angle,
             _ => ShapeKind.Freehand,
         };
+        bool IsHighlighterStroke(ShapeKind sh) =>
+            Tool == ToolKind.Highlighter ||
+            (sh != ShapeKind.Freehand && PenKind == ToolKind.Highlighter);
         _shapeStart = p;
         _current = new StrokeData
         {
             ColorHex = PenColorHex,
-            Width = Tool == ToolKind.Highlighter ? 26 : PenWidth,
-            Highlighter = Tool == ToolKind.Highlighter,
+            Width = IsHighlighterStroke(shape) ? 26 : PenWidth,
+            Highlighter = IsHighlighterStroke(shape),
             Shape = shape,
-            Dash = Tool == ToolKind.Highlighter ? 0 : LineDash,
+            Dash = LineDash, // fountain pen and highlighter support dash/dot too
             Rows = TableRows,
             Cols = TableCols,
             Points = shape == ShapeKind.Freehand ? new List<Point> { p }
