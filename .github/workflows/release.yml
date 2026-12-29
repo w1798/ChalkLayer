@@ -45,7 +45,7 @@ jobs:
           dotnet publish ChalkLayer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:SatelliteResourceLanguages=zh-Hant -o publish/self-contained
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish (self-contained) failed" }
           Remove-Item publish/self-contained/*.pdb -ErrorAction SilentlyContinue
-          Copy-Item README.md publish/self-contained/
+          Copy-Item README.md, README_EN.md publish/self-contained/
           Compress-Archive -Path publish/self-contained/* -DestinationPath "ChalkLayer-$env:VERSION-win-x64-self-contained.zip"
 
       - name: Publish framework-dependent (needs .NET 8 Desktop Runtime)
@@ -54,7 +54,7 @@ jobs:
           dotnet publish ChalkLayer.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:SatelliteResourceLanguages=zh-Hant -o publish/framework-dependent
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish (framework-dependent) failed" }
           Remove-Item publish/framework-dependent/*.pdb -ErrorAction SilentlyContinue
-          Copy-Item README.md publish/framework-dependent/
+          Copy-Item README.md, README_EN.md publish/framework-dependent/
           Compress-Archive -Path publish/framework-dependent/* -DestinationPath "ChalkLayer-$env:VERSION-win-x64-framework-dependent.zip"
 
       - name: Attach zips to the GitHub Release
