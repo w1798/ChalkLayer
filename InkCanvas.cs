@@ -37,7 +37,12 @@ public sealed class InkCanvas : FrameworkElement
         set { _page = value; _selected.Clear(); _cacheDirty = true; ClearLiveStroke(); InvalidateVisual(); }
     }
 
-    public ToolKind Tool { get; set; } = ToolKind.Pen;
+    private ToolKind _tool = ToolKind.Pen;
+    public ToolKind Tool
+    {
+        get => _tool;
+        set { _tool = value; Cursor = ToolCursor(); }
+    }
     /// <summary>Last pen kind chosen (Pen/Fountain/Highlighter); shape tools
     /// inherit its style, so the highlighter can draw straight lines etc.</summary>
     public ToolKind PenKind { get; set; } = ToolKind.Pen;
@@ -166,7 +171,7 @@ public sealed class InkCanvas : FrameworkElement
         // write"). Alpha 1 is invisible but keeps the surface clickable.
         Background = Controller.NearTransparent;
         IsManipulationEnabled = false;
-        Cursor = Cursors.Cross;
+        Cursor = Cursors.Pen;
         AddVisualChild(_liveVisual);
         // Touch must reach the canvas immediately: press-and-hold (right-click
         // emulation), flicks and tap/touch feedback all make Windows wait or
@@ -519,8 +524,130 @@ public sealed class InkCanvas : FrameworkElement
         e.Handled = true;
     }
 
+
+    // ---- Per-tool mouse cursors (drawn, cached) ----
+    private static readonly Dictionary<ToolKind, Cursor> _toolCursors = new();
+
+    internal Cursor ToolCursor()
+    {
+        if (_toolCursors.TryGetValue(_tool, out var cached)) return cached;
+        var cursor = MakeToolCursor(_tool);
+        _toolCursors[_tool] = cursor;
+        return cursor;
+    }
+
+    private static Cursor MakeToolCursor(ToolKind tool)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var black = new Pen(Brushes.Black, 1.6);
+            switch (tool)
+            {
+                case ToolKind.Fountain:
+                    // Nib: teardrop with slit, tip at bottom-left.
+                    var nib = new StreamGeometry();
+                    using (var ctx = nib.Open())
+                    {
+                        // Tip at top-left, blunt rounded tail at bottom-right.
+                        ctx.BeginFigure(new Point(4, 4), true, true);
+                        ctx.BezierTo(new Point(5, 13), new Point(9, 20), new Point(16, 25), true, false);
+                        ctx.BezierTo(new Point(20, 28), new Point(26, 27), new Point(27, 22), true, false);
+                        ctx.BezierTo(new Point(27, 15), new Point(20, 8), new Point(13, 6), true, false);
+                        ctx.BezierTo(new Point(9, 5), new Point(6, 4), new Point(4, 4), true, false);
+                    }
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x8D, 0x6E, 0x63)), black, nib);
+                    dc.DrawLine(black, new Point(5, 5), new Point(17, 20));
+                    dc.DrawEllipse(Brushes.Black, null, new Point(18, 21), 1.8, 1.8);
+                    break;
+                case ToolKind.Highlighter:
+                    // Thick marker, chisel tip bottom-left.
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(200, 0xEC, 0x40, 0x7A)), black,
+                        Geometry.Parse("M4,8 L14,26 L24,20 L12,4 Z"));
+                    dc.DrawLine(new Pen(Brushes.White, 2), new Point(6, 9), new Point(12, 5));
+                    break;
+                case ToolKind.Eraser:
+                    // Classic eraser with paper sleeve, diagonal.
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0xF4, 0x8F, 0xB1)), black,
+                        Geometry.Parse("M3,14 L14,25 L25,14 L14,3 Z"));
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x1E, 0x88, 0xE5)), black,
+                        Geometry.Parse("M11,22 L20,29 L29,20 L20,11 Z"));
+                    dc.DrawLine(new Pen(Brushes.White, 1.6), new Point(14, 20), new Point(23, 23));
+                    break;
+                case ToolKind.Lasso:
+                    var dash = new Pen(new SolidColorBrush(Color.FromRgb(0x8E, 0x24, 0xAA)), 2)
+                    { DashStyle = DashStyles.Dash };
+                    dc.DrawRectangle(null, dash, new Rect(8, 8, 21, 21));
+                    dc.DrawGeometry(Brushes.White, black,
+                        Geometry.Parse("M3,3 L3,16 L7,12 L9,17 L11,16 L9,11 L15,11 Z"));
+                    break;
+                case ToolKind.Bucket:
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x42, 0xA5, 0xF5)), black,
+                        Geometry.Parse("M6,12 L26,12 L23,28 L9,28 Z"));
+                    dc.DrawLine(black, new Point(6, 12), new Point(16, 4));
+                    dc.DrawLine(black, new Point(26, 12), new Point(16, 4));
+                    break;
+                case ToolKind.Pen:
+                    dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x15, 0x65, 0xC0)), black,
+                        Geometry.Parse("M4,4 L7,14 L22,29 L29,22 L14,7 Z"));
+                    dc.DrawGeometry(Brushes.White, black,
+                        Geometry.Parse("M4,4 L7,14 L14,7 Z"));
+                    break;
+                default: // shape tools: crosshair
+                    var cross = new Pen(Brushes.Black, 1.8);
+                    dc.DrawLine(cross, new Point(16, 2), new Point(16, 30));
+                    dc.DrawLine(cross, new Point(2, 16), new Point(30, 16));
+                    dc.DrawEllipse(null, cross, new Point(16, 16), 7, 7);
+                    break;
+            }
+        }
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            32, 32, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var png = new System.IO.MemoryStream();
+        encoder.Save(png);
+        var pngBytes = png.ToArray();
+        int hotX = tool == ToolKind.Bucket ? 16 : tool == ToolKind.Lasso ? 3 : 4;
+        int hotY = tool == ToolKind.Bucket ? 22 : tool == ToolKind.Lasso ? 3 : 4;
+        if (tool is not (ToolKind.Pen or ToolKind.Fountain or ToolKind.Highlighter
+            or ToolKind.Eraser or ToolKind.Lasso or ToolKind.Bucket))
+        { hotX = 16; hotY = 16; }
+        using var cur = new System.IO.MemoryStream();
+        using (var w = new System.IO.BinaryWriter(cur, System.Text.Encoding.Default, true))
+        {
+            w.Write((ushort)0); w.Write((ushort)2); w.Write((ushort)1);
+            w.Write((byte)32); w.Write((byte)32); w.Write((byte)0); w.Write((byte)0);
+            w.Write((ushort)hotX); w.Write((ushort)hotY);
+            w.Write(pngBytes.Length); w.Write(22);
+            w.Write(pngBytes);
+        }
+        cur.Position = 0;
+        return new Cursor(cur);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        // Hover feedback over a lasso selection: four-arrow move cursor
+        // inside the box, diagonal resize cursor at the bottom-right
+        // corner, so it is obvious the selection can be dragged (2026-12-30).
+        if (Tool == ToolKind.Lasso && _selected.Count > 0 && _drag == DragMode.None)
+        {
+            var p = e.GetPosition(this);
+            var bounds = SelectionBounds;
+            if (!bounds.IsEmpty)
+            {
+                var inflated = bounds; inflated.Inflate(12, 12);
+                Cursor = Distance(p, ScaleHandleCentre(inflated)) <= 28
+                    ? Cursors.SizeNWSE
+                    : Distance(p, RotateHandleCentre(inflated)) <= 28
+                        ? Cursors.Hand
+                        : inflated.Contains(p) ? Cursors.SizeAll : ToolCursor();
+            }
+        }
+        else if (Cursor != Cursors.Cross && _drag == DragMode.None)
+            Cursor = Cursors.Pen;
         if (_activeTouchId != null || _activeStylusId != null) return;
         if (!WritingEnabled || (_current == null && !_erasing
             && _drag == DragMode.None && !_blockErasing)) return;

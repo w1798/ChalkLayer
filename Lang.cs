@@ -16,6 +16,8 @@ public static class Lang
     public static string[]? MoreOrder;
     public static string[]? ShapeOrder;
     public static string[]? ColorOrder;
+    /// <summary>Per-submenu vertical drag offset, by submenu kind name.</summary>
+    public static System.Collections.Generic.Dictionary<string, double> SubmenuShift = new();
     public static string T(string zh, string en) => English ? en : zh;
 
     private static string SettingsPath =>
@@ -44,6 +46,10 @@ public static class Lang
                 MoreOrder = ReadOrder("moreOrder");
                 ShapeOrder = ReadOrder("shapeOrder");
                 ColorOrder = ReadOrder("colorOrder");
+                if (doc.RootElement.TryGetProperty("submenuShift", out var shift) &&
+                    shift.ValueKind == JsonValueKind.Object)
+                    SubmenuShift = shift.EnumerateObject()
+                        .ToDictionary(p => p.Name, p => p.Value.GetDouble());
                 return;
             }
             catch { /* unreadable settings: keep Chinese default */ }
@@ -59,6 +65,7 @@ public static class Lang
             moreOrder = MoreOrder,
             shapeOrder = ShapeOrder,
             colorOrder = ColorOrder,
+            submenuShift = SubmenuShift,
         });
         try { File.WriteAllText(SettingsPath, json); return; }
         catch { /* exe folder not writable: fall back to AppData */ }

@@ -204,7 +204,8 @@ public sealed class Controller
         Native.SetNoActivate(_overlay); // overlay never steals focus/z-order (v0.2 panel-click bug)
         _canvas.WritingEnabled = _writeMode;
         _canvas.IsHitTestVisible = _writeMode;
-        _overlay.Cursor = _writeMode ? Cursors.Cross : Cursors.Arrow;
+        _overlay.ForceCursor = true;
+        _overlay.Cursor = _writeMode ? _canvas.ToolCursor() : Cursors.Arrow;
         // In operate mode the ink layer disappears unless the teacher has
         // turned on 操作時保留書寫圖層 in the panel.
         bool showOverlay = _overlayVisible && (_writeMode || _keepInkInOperate);
@@ -233,12 +234,22 @@ public sealed class Controller
 
     public bool OverlayVisible => _overlayVisible;
 
+    /// <summary>Picking a pen / colour / shape / width / dash means the
+    /// user wants to write, so a hidden ink layer comes back (2026-12-30).</summary>
+    private void EnsureOverlayVisible()
+    {
+        if (_overlayVisible) return;
+        _overlayVisible = true;
+        ApplyMode();
+    }
+
     public bool KeepInkInOperate => _keepInkInOperate;
 
     /// <summary>Opt-in: keep the ink layer visible in operate mode (default off = ink hides).</summary>
     public void ToggleKeepInkInOperate()
     {
         _keepInkInOperate = !_keepInkInOperate;
+        if (_keepInkInOperate) _overlayVisible = true; // hidden layer would defeat it
         ApplyMode();
         RefreshToolbar();
     }
@@ -257,6 +268,7 @@ public sealed class Controller
     public void OnToolbarExpanded()
     {
         _canvas.Tool = ToolKind.Pen;
+        if (_overlay != null) _overlay.Cursor = _canvas.ToolCursor();
         _canvas.PenKind = ToolKind.Pen;
         _lastPenTool = ToolKind.Pen;
         _canvas.ClearSelection();
@@ -268,12 +280,16 @@ public sealed class Controller
 
     public void SetTool(ToolKind tool)
     {
+        if (tool is not (ToolKind.Eraser or ToolKind.Lasso)) EnsureOverlayVisible();
         if (tool is ToolKind.Pen or ToolKind.Fountain or ToolKind.Highlighter)
         {
             _lastPenTool = tool;
             _canvas.PenKind = tool;
         }
         _canvas.Tool = tool;
+        // The overlay window's cursor wins over the canvas element's, so
+        // update it here or the pen cursor never changes with the tool.
+        if (_writeMode && _overlay != null) _overlay.Cursor = _canvas.ToolCursor();
         if (tool != ToolKind.Lasso) _canvas.ClearSelection();
         RefreshToolbar();
     }
@@ -299,18 +315,21 @@ public sealed class Controller
     public void ClearSelection() { _canvas.ClearSelection(); RefreshToolbar(); }
     public void SelectAll()
     {
+        EnsureOverlayVisible();
         _canvas.Tool = ToolKind.Lasso;
         _canvas.SelectAll();
         RefreshToolbar();
     }
     public void SetColor(string hex)
     {
+        EnsureOverlayVisible();
         _canvas.PenColorHex = hex;
         if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
     }
     public void SetWidth(double width)
     {
+        EnsureOverlayVisible();
         _canvas.PenWidth = width;
         if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
@@ -318,6 +337,7 @@ public sealed class Controller
     public int LineDash => _canvas.LineDash;
     public void SetDash(int dash)
     {
+        EnsureOverlayVisible();
         _canvas.LineDash = dash;
         if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
         RefreshToolbar();
@@ -433,6 +453,7 @@ public sealed class Controller
 
     public void ToggleBlackboard()
     {
+        EnsureOverlayVisible();
         CurrentPage.Blackboard = !CurrentPage.Blackboard;
         EnsurePenVisible();
         ApplyBlackboardBackground();
@@ -442,6 +463,7 @@ public sealed class Controller
     /// <summary>Cycle the blackboard background; picking a colour turns the blackboard on.</summary>
     public void CycleBlackboardColor()
     {
+        EnsureOverlayVisible();
         int index = Array.FindIndex(BlackboardColors,
             c => c.Hex == CurrentPage.BlackboardColorHex);
         CurrentPage.BlackboardColorHex =
@@ -505,7 +527,11 @@ public sealed class Controller
     }
 
     // No mode switch: clearing must not collapse the panel / leave the layer.
-    public void ClearPage() => ClearPageCore();
+    public void ClearPage()
+    {
+        EnsureOverlayVisible();
+        ClearPageCore();
+    }
 
     private void ClearPageCore()
     {
@@ -625,6 +651,7 @@ public sealed class Controller
 
     public void RemoveBackgroundImage()
     {
+        EnsureOverlayVisible();
         CurrentPage.BackgroundImageBase64 = "";
         _canvas.RefreshBackground();
         RefreshToolbar();

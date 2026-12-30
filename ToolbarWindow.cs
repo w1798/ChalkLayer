@@ -238,13 +238,19 @@ public sealed class ToolbarWindow : Window
         var submenuClose = MakeButton("✕", () => CloseSubmenu());
         submenuClose.Width = 34;
         submenuClose.Height = 32;
-        var submenuHeader = new Grid { Margin = new Thickness(2, 6, 6, 2) };
+        var submenuHeader = new Grid
+        {
+            Margin = new Thickness(2, 6, 6, 2),
+            Cursor = Cursors.SizeAll, // drag handle, like the main panel
+            Background = Brushes.Transparent,
+        };
         submenuHeader.ColumnDefinitions.Add(new ColumnDefinition());
         submenuHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_submenuTitle, 0);
         Grid.SetColumn(submenuClose, 1);
         submenuHeader.Children.Add(_submenuTitle);
         submenuHeader.Children.Add(submenuClose);
+        AttachSubmenuDrag(submenuHeader);
 
         _submenuContent = new StackPanel { Margin = new Thickness(6, 2, 6, 8) };
         var submenuScroll = new ScrollViewer
@@ -268,6 +274,7 @@ public sealed class ToolbarWindow : Window
             BorderBrush = new SolidColorBrush(Color.FromRgb(0xBD, 0xBD, 0xBD)),
             BorderThickness = new Thickness(1),
             Child = submenuDock,
+            RenderTransform = _submenuShift,
             Visibility = Visibility.Collapsed,
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -317,8 +324,14 @@ public sealed class ToolbarWindow : Window
     {
         SubmenuKind.Pages => 356,
         // Two-column submenus: wider but half the height on the big screen.
-        SubmenuKind.Shapes or SubmenuKind.Colors or SubmenuKind.More
-            or SubmenuKind.Selection => Lang.English ? 448 : 392,
+        // Width fits content so submenus cover as little screen as possible.
+        SubmenuKind.More => Lang.English ? 448 : 392,
+        SubmenuKind.Shapes => Lang.English ? 380 : 340,
+        SubmenuKind.Widths => 300,
+        SubmenuKind.Eraser => 260,
+        // Single-column lists (user, 2026-12-30): narrow vertical strip.
+        SubmenuKind.Colors => 300,
+        SubmenuKind.Selection => 160,
         _ => SubmenuWidth,
     };
 
@@ -363,6 +376,9 @@ public sealed class ToolbarWindow : Window
             _submenuOnLeft = true;
 
         _submenuPanel.Width = subWidth;
+        _submenuShiftY = Lang.SubmenuShift.TryGetValue(kind.ToString(), out var saved)
+            ? saved : 0;
+        _submenuShift.Y = _submenuShiftY;
         BuildSubmenu(kind);
         RefreshState(); // set final labels before first render (no flicker)
         _submenuPanel.Visibility = Visibility.Visible;
@@ -643,7 +659,7 @@ public sealed class ToolbarWindow : Window
                 break;
 
             case SubmenuKind.More:
-                _submenuTitle.Text = Lang.T("圖層筆 ChalkLayer 1.0.3", "ChalkLayer 1.0.3");
+                _submenuTitle.Text = Lang.T("圖層筆 ChalkLayer 1.0.4", "ChalkLayer 1.0.4");
                 var moreGrid = new UniformGrid { Columns = 2 };
                 // Row-major; default order set by the user 2026-12-29:
                 // left  平滑/匯出/重置順序/全選/清除/移除背景圖/結束，
@@ -663,7 +679,7 @@ public sealed class ToolbarWindow : Window
                     () => { CloseSubmenu(); _c.LoadSession(); }));
                 AddMore("reset", SubmenuButton(Lang.T("↕　重置面板順序", "↕　Reset panel order"),
                     () => ConfirmResetOrders()));
-                _hideButton = SubmenuButton(Lang.T("👁　隱藏書寫圖層", "👁　Hide ink layer"), () => _c.ToggleOverlayVisible());
+                _hideButton = SubmenuButton(Lang.T("👁　隱藏書寫圖層", "👁　Hide ink layer"), () => { CloseSubmenu(); _c.ToggleOverlayVisible(); });
                 AddMore("hide", _hideButton);
                 AddMore("selectall", SubmenuButton(Lang.T("◎　全選筆跡", "◎　Select all ink"),
                     () => { CloseSubmenu(); _c.SelectAll(); }));
@@ -676,13 +692,29 @@ public sealed class ToolbarWindow : Window
                 AddMore("boardcolor", _blackboardColorButton);
                 AddMore("removebg", SubmenuButton(Lang.T("🖼　移除背景圖", "🖼　Remove background"),
                     () => { CloseSubmenu(); _c.RemoveBackgroundImage(); }));
-                _blackboardButton = SubmenuButton(Lang.T("⬛　黑板模式", "⬛　Blackboard"), () => _c.ToggleBlackboard());
+                _blackboardButton = SubmenuButton(Lang.T("⬛　黑板模式", "⬛　Blackboard"), () => { CloseSubmenu(); _c.ToggleBlackboard(); });
                 AddMore("blackboard", _blackboardButton);
                 var exit = SubmenuButton(Lang.T("✕　結束程式", "✕　Exit"), () => { CloseSubmenu(); _c.Exit(); });
                 exit.FontWeight = FontWeights.Bold;
                 exit.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
                 AddMore("exit", exit);
-                SortGrid(moreGrid, Lang.MoreOrder);
+                AddMore("resetpos", SubmenuButton(Lang.T("⌂　重置板面位置", "⌂　Reset panel positions"),
+                    () =>
+                    {
+                        Lang.SubmenuShift.Clear();
+                        Lang.Save();
+                        _submenuShiftY = 0;
+                        _submenuShift.Y = 0;
+                        CloseSubmenu();
+                    }));
+                // Default layout set by the user 2026-12-30.
+                SortGrid(moreGrid, Lang.MoreOrder ?? new[]
+                {
+                    "smooth", "language", "export", "import",
+                    "reset", "resetpos", "selectall", "hide",
+                    "clear", "keepink", "removebg", "boardcolor",
+                    "exit", "blackboard",
+                });
                 AttachGridDrag(moreGrid, o => { Lang.MoreOrder = o; Lang.Save(); });
                 _submenuContent.Children.Add(moreGrid);
                 break;
@@ -715,21 +747,16 @@ public sealed class ToolbarWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(4, 0, 4, 6),
                 });
-                var selGrid = new UniformGrid { Columns = 2 };
-                selGrid.Children.Add(SubmenuButton(Lang.T("⧉　複製", "⧉　Copy"), () => _c.CopySelection()));
-                _pasteButton = SubmenuButton(Lang.T("📋　貼上", "📋　Paste"), () => _c.PasteClipboard());
-                selGrid.Children.Add(_pasteButton);
-                selGrid.Children.Add(SubmenuButton(Lang.T("⧉＋　複製一份", "⧉＋　Duplicate"), () => _c.DuplicateSelection()));
-                selGrid.Children.Add(SubmenuButton(Lang.T("🔍＋　放大", "🔍＋　Zoom in"), () => _c.ScaleSelection(1.25)));
-                selGrid.Children.Add(SubmenuButton(Lang.T("🔍－　縮小", "🔍－　Zoom out"), () => _c.ScaleSelection(0.8)));
-                selGrid.Children.Add(SubmenuButton(Lang.T("⟳　旋轉 15°", "⟳　Rotate 15°"), () => _c.RotateSelection(15)));
-                selGrid.Children.Add(SubmenuButton(Lang.T("⟲　旋轉 -15°", "⟲　Rotate -15°"), () => _c.RotateSelection(-15)));
-                var delete = SubmenuButton(Lang.T("🗑　刪除選取", "🗑　Delete selected"),
+                // Only three actions (user, 2026-12-30): 複製 = duplicate.
+                var selGrid = new UniformGrid { Columns = 1 };
+                selGrid.Children.Add(SubmenuButton(Lang.T("✕　取消", "✕　Cancel"),
+                    () => { CloseSubmenu(); _c.ClearSelection(); }));
+                var delete = SubmenuButton(Lang.T("🗑　刪除", "🗑　Delete"),
                     () => { CloseSubmenu(); _c.DeleteSelection(); });
                 delete.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
                 selGrid.Children.Add(delete);
-                selGrid.Children.Add(SubmenuButton(Lang.T("✕　取消選取", "✕　Deselect"),
-                    () => { CloseSubmenu(); _c.ClearSelection(); }));
+                selGrid.Children.Add(SubmenuButton(Lang.T("⧉　複製", "⧉　Duplicate"),
+                    () => { CloseSubmenu(); _c.DuplicateSelection(); }));
                 _submenuContent.Children.Add(selGrid);
                 break;
         }
@@ -1049,7 +1076,7 @@ public sealed class ToolbarWindow : Window
 
     /// <summary>Long-press drag reorder inside a two-column submenu grid.</summary>
     private void AttachGridDrag(System.Windows.Controls.Primitives.UniformGrid grid,
-        Action<string[]> save)
+        Action<string[]> save, int columns = 2)
     {
         foreach (FrameworkElement el in grid.Children.Cast<FrameworkElement>().ToList())
         {
@@ -1083,11 +1110,12 @@ public sealed class ToolbarWindow : Window
                 _suppressClickUntil = Environment.TickCount64 + 1000;
                 int count = grid.Children.Count;
                 if (count == 0 || grid.ActualWidth <= 0) return;
-                int rows = (count + 1) / 2;
+                int rows = (count + columns - 1) / columns;
                 double rowH = grid.ActualHeight / rows;
-                int col = p.X > grid.ActualWidth / 2 ? 1 : 0;
+                int col = columns == 1 ? 0
+                    : Math.Clamp((int)(p.X / (grid.ActualWidth / columns)), 0, columns - 1);
                 int row = Math.Clamp((int)(p.Y / rowH), 0, rows - 1);
-                int target = Math.Clamp(row * 2 + col, 0, count - 1);
+                int target = Math.Clamp(row * columns + col, 0, count - 1);
                 int idx = grid.Children.IndexOf(el);
                 if (target != idx)
                 {
@@ -1211,6 +1239,80 @@ public sealed class ToolbarWindow : Window
         return canvas;
     }
 
+
+    private readonly TranslateTransform _submenuShift = new();
+    private double _submenuShiftY;
+
+    /// <summary>Drag the submenu by its title bar up/down (2026-12-30).</summary>
+    private void AttachSubmenuDrag(UIElement header)
+    {
+        bool dragging = false;
+        double startY = 0, startShift = 0;
+        void Down(double y) { dragging = true; startY = y; startShift = _submenuShiftY; }
+        void Move(double y)
+        {
+            if (!dragging) return;
+            _submenuShiftY = Math.Clamp(startShift + (y - startY), -600, 600);
+            _submenuShift.Y = _submenuShiftY;
+        }
+        void Up()
+        {
+            if (!dragging) return;
+            dragging = false;
+            if (_submenu != SubmenuKind.None)
+            {
+                Lang.SubmenuShift[_submenu.ToString()] = _submenuShiftY;
+                Lang.Save();
+            }
+        }
+        header.AddHandler(UIElement.PreviewTouchDownEvent,
+            new EventHandler<TouchEventArgs>((_, e) =>
+            {
+                if (IsInsideButton(e.OriginalSource)) return;
+                header.CaptureTouch(e.TouchDevice);
+                Down(e.GetTouchPoint(this).Position.Y);
+            }), true);
+        header.AddHandler(UIElement.PreviewTouchMoveEvent,
+            new EventHandler<TouchEventArgs>((_, e) => Move(e.GetTouchPoint(this).Position.Y)), true);
+        header.AddHandler(UIElement.PreviewTouchUpEvent,
+            new EventHandler<TouchEventArgs>((_, e) =>
+            {
+                header.ReleaseTouchCapture(e.TouchDevice);
+                Up();
+            }), true);
+        header.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler((_, e) =>
+            {
+                if (IsInsideButton(e.OriginalSource)) return;
+                header.CaptureMouse();
+                Down(e.GetPosition(this).Y);
+            }), true);
+        header.AddHandler(UIElement.PreviewMouseMoveEvent,
+            new MouseEventHandler((_, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Pressed)
+                    Move(e.GetPosition(this).Y);
+            }), true);
+        header.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,
+            new MouseButtonEventHandler((_, _) =>
+            {
+                header.ReleaseMouseCapture();
+                Up();
+            }), true);
+    }
+
+
+    private static bool IsInsideButton(object? source)
+    {
+        var el = source as DependencyObject;
+        while (el != null)
+        {
+            if (el is Button) return true;
+            el = VisualTreeHelper.GetParent(el);
+        }
+        return false;
+    }
+
     private void KeepOnScreen()
     {
         double maxH = Math.Max(240, SystemParameters.WorkArea.Height - 16);
@@ -1234,13 +1336,13 @@ public sealed class ToolbarWindow : Window
     {
         var drag = new TextBlock
         {
-            Text = "⠿1.0.3",
+            Text = "⠿1.0.4",
             FontSize = 12,
             Foreground = Brushes.Gray,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             Cursor = Cursors.SizeAll,
-            ToolTip = Lang.T("圖層筆 ChalkLayer 1.0.3（拖曳移動工具列）", "ChalkLayer 1.0.3 (drag to move)"),
+            ToolTip = Lang.T("圖層筆 ChalkLayer 1.0.4（拖曳移動工具列）", "ChalkLayer 1.0.4 (drag to move)"),
         };
         EnableDrag(drag);
         var exit = MakeButton("✕", () => _c.Exit());

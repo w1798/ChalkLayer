@@ -1,4 +1,4 @@
-# ChalkLayer 1.0.3
+# ChalkLayer 1.0.4
 
 [繁體中文](README.md)
 
@@ -95,6 +95,19 @@ global Ctrl+Alt+W/P/Q.
   are updated together.
 
 ## Version history
+
+### 1.0.4
+
+- While the ink layer is hidden, picking a pen / colour / shape / width /
+  dash, Select all, Clear, Remove background, toggling Blackboard or
+  changing board colour shows it again; More closes after Hide/Blackboard.
+- Submenus drag by their title bar; each remembers its own position in
+  `ChalkLayer.json`, with "Reset panel positions" in More. Submenu widths
+  fit their content.
+- Each tool has its own mouse cursor (pen / fountain / highlighter /
+  eraser / lasso / shapes / bucket), tips pointing top-left; move/resize
+  cursors over a lasso selection.
+- Selection panel simplified to Cancel / Delete / Duplicate, vertical.
 
 ### 1.0.3
 
