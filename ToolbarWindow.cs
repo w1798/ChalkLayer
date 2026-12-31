@@ -134,6 +134,13 @@ public sealed class ToolbarWindow : Window
         _shapeButton = StripButton("◯", "", () => ToggleSubmenu(SubmenuKind.Shapes), tooltip: Lang.T("圖形", "Shapes"), iconSize: 24,
             iconColor: "#546E7A");
         _colorButton = StripButton("🎨", "", () => ToggleSubmenu(SubmenuKind.Colors), tooltip: Lang.T("顏色", "Colors"));
+        // Plain template: the default button template paints hover/pressed
+        // light blue over Background, and after a touch tap the promoted
+        // mouse stays hovering, so the chosen color sometimes never showed.
+        _colorButton.Template = new ControlTemplate(typeof(Button))
+        {
+            VisualTree = BuildColorButtonTree(),
+        };
         _widthButton = StripButton("━", "", () => ToggleSubmenu(SubmenuKind.Widths), height: 44);
         _moreButton = StripButton("●●●", "", () => ToggleSubmenu(SubmenuKind.More), tooltip: Lang.T("更多", "More"), iconSize: 11);
 
@@ -659,7 +666,7 @@ public sealed class ToolbarWindow : Window
                 break;
 
             case SubmenuKind.More:
-                _submenuTitle.Text = Lang.T("圖層筆 ChalkLayer 1.0.4", "ChalkLayer 1.0.4");
+                _submenuTitle.Text = Lang.T("圖層筆 ChalkLayer 1.0.5", "ChalkLayer 1.0.5");
                 var moreGrid = new UniformGrid { Columns = 2 };
                 // Row-major; default order set by the user 2026-12-29:
                 // left  平滑/匯出/重置順序/全選/清除/移除背景圖/結束，
@@ -694,11 +701,22 @@ public sealed class ToolbarWindow : Window
                     () => { CloseSubmenu(); _c.RemoveBackgroundImage(); }));
                 _blackboardButton = SubmenuButton(Lang.T("⬛　黑板模式", "⬛　Blackboard"), () => { CloseSubmenu(); _c.ToggleBlackboard(); });
                 AddMore("blackboard", _blackboardButton);
+                AddMore("help", SubmenuButton(Lang.T("❓　操作說明", "❓　Help"),
+                    () => { CloseSubmenu(); _c.ShowHelp(); }));
+                AddMore("resetexport", SubmenuButton(Lang.T("📁　重置儲存位置", "📁　Reset export folder"),
+                    () =>
+                    {
+                        Lang.ExportDir = null;
+                        Lang.Save();
+                        CloseSubmenu();
+                        _c.ShowToastPublic(Lang.T("儲存位置已重置，下次匯出重新詢問",
+                            "Export folder reset; asked again next export"));
+                    }));
                 var exit = SubmenuButton(Lang.T("✕　結束程式", "✕　Exit"), () => { CloseSubmenu(); _c.Exit(); });
                 exit.FontWeight = FontWeights.Bold;
                 exit.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCD, 0xD2));
                 AddMore("exit", exit);
-                AddMore("resetpos", SubmenuButton(Lang.T("⌂　重置板面位置", "⌂　Reset panel positions"),
+                AddMore("resetpos", SubmenuButton(Lang.T("⌂　重置面板位置", "⌂　Reset panel positions"),
                     () =>
                     {
                         Lang.SubmenuShift.Clear();
@@ -710,10 +728,10 @@ public sealed class ToolbarWindow : Window
                 // Default layout set by the user 2026-12-30.
                 SortGrid(moreGrid, Lang.MoreOrder ?? new[]
                 {
-                    "smooth", "language", "export", "import",
-                    "reset", "resetpos", "selectall", "hide",
-                    "clear", "keepink", "removebg", "boardcolor",
-                    "exit", "blackboard",
+                    "language", "help", "export", "import",
+                    "reset", "resetpos", "resetexport", "smooth",
+                    "selectall", "hide", "clear", "keepink",
+                    "removebg", "boardcolor", "exit", "blackboard",
                 });
                 AttachGridDrag(moreGrid, o => { Lang.MoreOrder = o; Lang.Save(); });
                 _submenuContent.Children.Add(moreGrid);
@@ -976,13 +994,16 @@ public sealed class ToolbarWindow : Window
             Interval = TimeSpan.FromMilliseconds(450),
         };
         bool dragging = false;
+        bool moved = false;
         double startY = 0;
         timer.Tick += (_, _) =>
         {
             timer.Stop();
             dragging = true;
+            moved = false;
             row.Opacity = 0.55;
-            _suppressClickUntil = Environment.TickCount64 + 1000;
+            // No click suppression yet: a slow tap (>450ms, no move) must
+            // still fire the button, or taps randomly need a second try.
         };
         void Down(double y)
         {
@@ -998,7 +1019,11 @@ public sealed class ToolbarWindow : Window
                 if (Math.Abs(y - startY) > 10) timer.Stop();
                 return;
             }
-            _suppressClickUntil = Environment.TickCount64 + 1000;
+            if (Math.Abs(y - startY) > 8)
+            {
+                moved = true;
+                _suppressClickUntil = Environment.TickCount64 + 1000;
+            }
             int idx = _stripStack.Children.IndexOf(row);
             if (idx < 0) return;
             // Swap with neighbour when the pointer crosses its midpoint.
@@ -1023,6 +1048,7 @@ public sealed class ToolbarWindow : Window
             if (!dragging) return;
             dragging = false;
             row.Opacity = 1;
+            if (!moved) return; // slow tap: let the button click fire
             _suppressClickUntil = Environment.TickCount64 + 600;
             Lang.StripOrder = _stripStack.Children.Cast<UIElement>()
                 .Select(r => _stripRows.First(x => x.Row == r).Key).ToArray();
@@ -1085,13 +1111,14 @@ public sealed class ToolbarWindow : Window
                 Interval = TimeSpan.FromMilliseconds(450),
             };
             bool dragging = false;
+            bool moved = false;
             Point start = new();
             timer.Tick += (_, _) =>
             {
                 timer.Stop();
                 dragging = true;
+                moved = false;
                 el.Opacity = 0.55;
-                _suppressClickUntil = Environment.TickCount64 + 1000;
             };
             void Down(Point p)
             {
@@ -1107,7 +1134,11 @@ public sealed class ToolbarWindow : Window
                     if ((p - start).Length > 10) timer.Stop();
                     return;
                 }
-                _suppressClickUntil = Environment.TickCount64 + 1000;
+                if ((p - start).Length > 8)
+                {
+                    moved = true;
+                    _suppressClickUntil = Environment.TickCount64 + 1000;
+                }
                 int count = grid.Children.Count;
                 if (count == 0 || grid.ActualWidth <= 0) return;
                 int rows = (count + columns - 1) / columns;
@@ -1129,6 +1160,7 @@ public sealed class ToolbarWindow : Window
                 if (!dragging) return;
                 dragging = false;
                 el.Opacity = 1;
+                if (!moved) return;
                 _suppressClickUntil = Environment.TickCount64 + 600;
                 save(grid.Children.Cast<FrameworkElement>()
                     .Select(x => x.Tag as string ?? "").ToArray());
@@ -1336,13 +1368,13 @@ public sealed class ToolbarWindow : Window
     {
         var drag = new TextBlock
         {
-            Text = "⠿1.0.4",
+            Text = "⠿1.0.5",
             FontSize = 12,
             Foreground = Brushes.Gray,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             Cursor = Cursors.SizeAll,
-            ToolTip = Lang.T("圖層筆 ChalkLayer 1.0.4（拖曳移動工具列）", "ChalkLayer 1.0.4 (drag to move)"),
+            ToolTip = Lang.T("圖層筆 ChalkLayer 1.0.5（拖曳移動工具列）", "ChalkLayer 1.0.5 (drag to move)"),
         };
         EnableDrag(drag);
         var exit = MakeButton("✕", () => _c.Exit());
@@ -1622,6 +1654,29 @@ public sealed class ToolbarWindow : Window
         return canvas;
     }
 
+
+    private static FrameworkElementFactory BuildColorButtonTree()
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetBinding(Border.BackgroundProperty,
+            new System.Windows.Data.Binding("Background")
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderBrushProperty,
+            new System.Windows.Data.Binding("BorderBrush")
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderThicknessProperty,
+            new System.Windows.Data.Binding("BorderThickness")
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty,
+            HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty,
+            VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        return border;
+    }
+
     private static Button MakeButton(string text, Action? onClick = null)
     {
         var btn = new Button
@@ -1633,6 +1688,14 @@ public sealed class ToolbarWindow : Window
             Padding = new Thickness(2, 0, 2, 0),
             Focusable = false, // keep keyboard focus on the toolbar window for shortcuts
             Cursor = Cursors.Hand,
+            // Plain template for every button: the default template paints
+            // hover/pressed light blue over Background, hiding the color
+            // button's chosen color, the mode button's pink/green, swatches
+            // and selected states (2026-12-31 field report).
+            Template = new ControlTemplate(typeof(Button))
+            {
+                VisualTree = BuildColorButtonTree(),
+            },
         };
         if (onClick != null)
         {

@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ChalkLayer</AssemblyName>
     <RootNamespace>ChalkLayer</RootNamespace>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>ChalkLayer.ico</ApplicationIcon>
     <!-- UI is Traditional Chinese only; drop other satellite language folders. -->

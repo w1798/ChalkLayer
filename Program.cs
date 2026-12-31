@@ -317,6 +317,7 @@ public sealed class Controller
     {
         EnsureOverlayVisible();
         _canvas.Tool = ToolKind.Lasso;
+        _overlay.Cursor = _canvas.ToolCursor(); // SetTool does this; direct set must too
         _canvas.SelectAll();
         RefreshToolbar();
     }
@@ -324,14 +325,22 @@ public sealed class Controller
     {
         EnsureOverlayVisible();
         _canvas.PenColorHex = hex;
-        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso)
+        {
+            _canvas.Tool = _lastPenTool;
+            if (_overlay != null) _overlay.Cursor = _canvas.ToolCursor();
+        }
         RefreshToolbar();
     }
     public void SetWidth(double width)
     {
         EnsureOverlayVisible();
         _canvas.PenWidth = width;
-        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso)
+        {
+            _canvas.Tool = _lastPenTool;
+            if (_overlay != null) _overlay.Cursor = _canvas.ToolCursor();
+        }
         RefreshToolbar();
     }
     public int LineDash => _canvas.LineDash;
@@ -339,7 +348,11 @@ public sealed class Controller
     {
         EnsureOverlayVisible();
         _canvas.LineDash = dash;
-        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso) _canvas.Tool = _lastPenTool;
+        if (_canvas.Tool is ToolKind.Eraser or ToolKind.Lasso)
+        {
+            _canvas.Tool = _lastPenTool;
+            if (_overlay != null) _overlay.Cursor = _canvas.ToolCursor();
+        }
         RefreshToolbar();
     }
     public int TableRows => _canvas.TableRows;
@@ -547,23 +560,215 @@ public sealed class Controller
 
     // ---- Export / session ----
 
+
+    /// <summary>All exports go to Desktop\圖層筆匯出專區 (created if
+    /// missing), one folder for PNG and ink JSON (user, 2026-12-31).</summary>
+    private string ExportDir(bool ask = true)
+    {
+        // First export asks where (default Desktop\圖層筆匯出專區);
+        // the choice is saved and never asked again (user, 2026-12-31).
+        if (string.IsNullOrEmpty(Lang.ExportDir) && ask)
+        {
+            string fallback = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+                Lang.T("圖層筆匯出專區", "ChalkLayer Exports"));
+            Directory.CreateDirectory(fallback); // dialog errors on a missing folder
+            var dialog = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = Lang.T("選擇匯出資料夾（之後不再詢問）",
+                               "Choose export folder (asked only once)"),
+                InitialDirectory = Environment.GetFolderPath(
+                    Environment.SpecialFolder.Desktop),
+                FolderName = fallback,
+            };
+            Lang.ExportDir = dialog.ShowDialog(_toolbar) == true
+                ? dialog.FolderName : fallback;
+            // Chose somewhere else: remove the pre-created default folder
+            // if it is still empty, so no manual cleanup (2026-12-31).
+            if (!string.Equals(Lang.ExportDir, fallback,
+                    StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(fallback) &&
+                !Directory.EnumerateFileSystemEntries(fallback).Any())
+                Directory.Delete(fallback);
+            Lang.Save();
+        }
+        if (string.IsNullOrEmpty(Lang.ExportDir))
+            return Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        Directory.CreateDirectory(Lang.ExportDir);
+        return Lang.ExportDir;
+    }
+
+    private string UniqueExportPath(string fileName)
+    {
+        string dir = ExportDir();
+        string path = Path.Combine(dir, fileName);
+        if (!File.Exists(path)) return path;
+        string stem = Path.GetFileNameWithoutExtension(fileName);
+        string ext = Path.GetExtension(fileName);
+        for (int i = 2; ; i++)
+        {
+            path = Path.Combine(dir, $"{stem}-{i}{ext}");
+            if (!File.Exists(path)) return path;
+        }
+    }
+
+    /// <summary>Auto-dismissing toast, no OK button to press.</summary>
+    private void ShowToast(string message)
+    {
+        var toast = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            Topmost = true,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            ResizeMode = ResizeMode.NoResize,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            Content = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(230, 33, 33, 33)),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(18, 10, 18, 10),
+                Child = new TextBlock
+                {
+                    Text = message, Foreground = Brushes.White, FontSize = 15,
+                },
+            },
+        };
+        toast.Loaded += (_, _) =>
+        {
+            toast.Left = (SystemParameters.PrimaryScreenWidth - toast.ActualWidth) / 2;
+            toast.Top = SystemParameters.PrimaryScreenHeight - toast.ActualHeight - 60;
+            Native.SetNoActivate(toast);
+        };
+        toast.Show();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        timer.Tick += (_, _) => { timer.Stop(); toast.Close(); };
+        timer.Start();
+    }
+
+
+    public void ShowToastPublic(string message) => ShowToast(message);
+
+    /// <summary>In-app help (More menu), bilingual, works offline.</summary>
+    public void ShowHelp()
+    {
+        string text = Lang.T(
+@"圖層筆 ChalkLayer 操作說明
+
+【模式】
+・點圓圈展開面板＝書寫模式；點指標鍵＝操作模式（面板收成圓圈，可操作底下程式）。
+・操作時保留書寫圖層：勾選後切操作模式筆跡仍顯示。
+
+【工具】
+・筆／鋼筆／螢光筆：三種筆，游標圖案不同；螢光筆也能畫圖形、虛線、點線。
+・皮擦（畫到才擦）／區擦（框內擦掉）／點擦（同色一起擦）。
+・圈選：框選筆跡後可移動、縮放、複製、刪除、取消。
+・圖形：直線、矩形、正方形、三角形、橢圓、正圓、角度、箭頭、表格、油漆桶（填圖形內部）。
+・顏色／筆寬：選色、粗細、實線／虛線／點線。
+
+【圖層（頁）】
+・上／下頁切換圖層，最後一頁按下一頁新增；圖層總覽看全部縮圖。
+・黑板模式：整頁底色書寫，底色可換。
+
+【匯出／匯入】
+・主面板匯出＝PNG（含目前畫面）；匯入＝圖片當本頁背景。
+・更多裡匯出／匯入書寫圖層筆跡＝.ink.json，可再編輯。
+・第一次匯出詢問儲存資料夾（預設桌面「圖層筆匯出專區」），之後不再問；要改按「重置儲存位置」。
+
+【面板】
+・長按拖曳可調主面板與各選單順序；副面板拖標題列可移動，位置會記住。
+・重置面板順序／重置面板位置在「更多」裡。
+
+【快捷鍵】
+・Esc：取消選取；沒選取時切回操作模式
+・Ctrl+Z 復原、Ctrl+Y 重做
+・Ctrl+C 複製選取、Ctrl+V 貼上、Ctrl+D 複製一份、Ctrl+A 全選
+・Delete：刪除選取
+・L 圈選、E 橡皮擦、P 筆、B 黑板模式開關
+・PageUp／PageDown：上／下圖層
+・全域（程式不在前景也能用）：Ctrl+Alt+W 書寫／操作切換、Ctrl+Alt+P 展開面板、Ctrl+Alt+Q 結束程式",
+@"ChalkLayer Help
+
+[Modes]
+- Tap the circle to open the panel (writing mode); tap the cursor button for operate mode.
+- Keep ink in operate mode: ink stays visible while operating.
+
+[Tools]
+- Pen / Fountain / Highlighter, each with its own cursor; highlighter also draws shapes and dashed lines.
+- Erasers: Precise (touched), Block (inside box), Tap (same color).
+- Lasso: move, resize, duplicate, delete, cancel.
+- Shapes: line, rectangle, square, triangle, ellipse, circle, angle, arrows, table, bucket fill.
+- Color / Width: color, thickness, solid / dashed / dotted.
+
+[Layers (pages)]
+- Previous/next page switches layers; next on the last page adds one. Overview shows thumbnails.
+- Blackboard mode with changeable board color.
+
+[Export / Import]
+- Panel Export = PNG with screen; Import = picture as page background.
+- More > Export/Import ink layer = .ink.json, editable later.
+- First export asks for a folder (default Desktop); use Reset export folder to change it.
+
+[Panel]
+- Long-press drag reorders the panel and menus; drag submenu title bars to move them.
+- Reset panel order / positions are in More.
+
+[Shortcuts]
+- Esc: cancel selection; otherwise back to operate mode
+- Ctrl+Z undo, Ctrl+Y redo
+- Ctrl+C copy, Ctrl+V paste, Ctrl+D duplicate, Ctrl+A select all
+- Delete: delete selection
+- L lasso, E eraser, P pen, B blackboard on/off
+- PageUp/PageDown: previous/next layer
+- Global: Ctrl+Alt+W writing/operate, Ctrl+Alt+P open panel, Ctrl+Alt+Q exit");
+        var block = new TextBlock
+        {
+            FontSize = 16, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(18),
+        };
+        block.Inlines.Add(text + "\n\nCharles Nextime " +
+            Lang.T("網頁程式集", "Web Programs") + " ");
+        var link = new System.Windows.Documents.Hyperlink(
+            new System.Windows.Documents.Run("https://w1798.github.io/web/"))
+        {
+            NavigateUri = new Uri("https://w1798.github.io/web/"),
+        };
+        link.RequestNavigate += (_, e) =>
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = e.Uri.AbsoluteUri, UseShellExecute = true,
+            });
+            e.Handled = true;
+        };
+        block.Inlines.Add(link);
+        var window = new Window
+        {
+            Title = Lang.T("操作說明", "Help"),
+            Width = Math.Min(920, SystemParameters.PrimaryScreenWidth - 40),
+            Height = Math.Min(820, SystemParameters.PrimaryScreenHeight - 40),
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Topmost = true,
+            Content = new ScrollViewer { Content = block },
+        };
+        window.Show();
+    }
+
     public void ExportPng() => WithOperateMode(ExportPngCore);
 
     private void ExportPngCore()
     {
-        var dialog = new SaveFileDialog
-        {
-            Title = Lang.T("匯出本頁筆跡 PNG", "Export page ink PNG"),
-            Filter = Lang.T("PNG 圖片|*.png", "PNG image|*.png"),
-            FileName = Lang.T($"圖層筆-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png", $"ChalkLayer-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmm}.png"),
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-        };
-        if (dialog.ShowDialog(_toolbar) != true) return;
         try
         {
-            _canvas.ExportPng(dialog.FileName,
+            string path = UniqueExportPath(Lang.T(
+                $"圖層筆-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+                $"ChalkLayer-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
+            _canvas.ExportPng(path,
                 CurrentPage.Blackboard ? CurrentPage.BlackboardColorHex : null);
-            MessageBox.Show(_toolbar, Lang.T($"已匯出：{dialog.FileName}", $"Exported: {dialog.FileName}"), Lang.T("圖層筆", "ChalkLayer"));
+            ShowToast(Lang.T($"已匯出到{Path.GetFileName(Path.GetDirectoryName(path))}：{Path.GetFileName(path)}",
+                             $"Exported to {Path.GetFileName(Path.GetDirectoryName(path))}: {Path.GetFileName(path)}"));
         }
         catch (Exception ex)
         {
@@ -577,15 +782,9 @@ public sealed class Controller
     /// is in the picture; ApplyMode restores the frame afterwards.</summary>
     public void ExportScreenPng()
     {
-        var dialog = new SaveFileDialog
-        {
-            Title = Lang.T("匯出 PNG（含目前畫面）", "Export PNG (with screen)"),
-            Filter = Lang.T("PNG 圖片|*.png", "PNG image|*.png"),
-            FileName = Lang.T($"圖層筆-畫面-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmm}.png", $"ChalkLayer-screen-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmm}.png"),
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-        };
-        if (dialog.ShowDialog(_toolbar) != true) return;
-        string path = dialog.FileName;
+        string path = UniqueExportPath(Lang.T(
+            $"圖層筆-畫面-第{_pageIndex + 1}頁-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+            $"ChalkLayer-screen-p{_pageIndex + 1}-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
         bool wasVisible = _toolbar.IsVisible;
         _toolbar.Hide();
         _writeFrame.Visibility = Visibility.Collapsed;
@@ -609,7 +808,8 @@ public sealed class Controller
                 encoder.Save(fs);
                 if (wasVisible) _toolbar.Show();
                 ApplyMode();
-                MessageBox.Show(_toolbar, Lang.T($"已匯出：{path}", $"Exported: {path}"), Lang.T("圖層筆", "ChalkLayer"));
+                ShowToast(Lang.T($"已匯出到{Path.GetFileName(Path.GetDirectoryName(path))}：{Path.GetFileName(path)}",
+                                 $"Exported to {Path.GetFileName(Path.GetDirectoryName(path))}: {Path.GetFileName(path)}"));
             }
             catch (Exception ex)
             {
@@ -632,7 +832,7 @@ public sealed class Controller
         {
             Title = Lang.T("匯入 PNG 圖片（當本頁背景）", "Import PNG (page background)"),
             Filter = Lang.T("圖片|*.png;*.jpg;*.jpeg;*.bmp", "Images|*.png;*.jpg;*.jpeg;*.bmp"),
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            InitialDirectory = ExportDir(ask: false),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
         try
@@ -661,19 +861,15 @@ public sealed class Controller
 
     private void SaveSessionCore()
     {
-        var dialog = new SaveFileDialog
-        {
-            Title = Lang.T("儲存筆跡檔", "Save ink file"),
-            Filter = Lang.T("筆跡檔（圖層筆）|*.ink.json", "Ink file (ChalkLayer)|*.ink.json"),
-            FileName = Lang.T($"圖層筆-{DateTime.Now:yyyyMMdd-HHmm}.ink.json", $"ChalkLayer-{DateTime.Now:yyyyMMdd-HHmm}.ink.json"),
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-        };
-        if (dialog.ShowDialog(_toolbar) != true) return;
         try
         {
+            string path = UniqueExportPath(Lang.T(
+                $"圖層筆-{DateTime.Now:yyyyMMdd-HHmmss}.ink.json",
+                $"ChalkLayer-{DateTime.Now:yyyyMMdd-HHmmss}.ink.json"));
             var session = new SessionData { CurrentPage = _pageIndex, Pages = _pages };
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(session));
-            MessageBox.Show(_toolbar, Lang.T($"已儲存：{dialog.FileName}", $"Saved: {dialog.FileName}"), Lang.T("圖層筆", "ChalkLayer"));
+            File.WriteAllText(path, JsonSerializer.Serialize(session));
+            ShowToast(Lang.T($"已匯出到{Path.GetFileName(Path.GetDirectoryName(path))}：{Path.GetFileName(path)}",
+                             $"Exported to {Path.GetFileName(Path.GetDirectoryName(path))}: {Path.GetFileName(path)}"));
         }
         catch (Exception ex)
         {
@@ -689,7 +885,7 @@ public sealed class Controller
         {
             Title = Lang.T("開啟筆跡檔", "Open ink file"),
             Filter = Lang.T("筆跡檔（圖層筆）|*.ink.json|JSON|*.json", "Ink file (ChalkLayer)|*.ink.json|JSON|*.json"),
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            InitialDirectory = ExportDir(ask: false),
         };
         if (dialog.ShowDialog(_toolbar) != true) return;
         try

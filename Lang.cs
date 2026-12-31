@@ -18,6 +18,8 @@ public static class Lang
     public static string[]? ColorOrder;
     /// <summary>Per-submenu vertical drag offset, by submenu kind name.</summary>
     public static System.Collections.Generic.Dictionary<string, double> SubmenuShift = new();
+    /// <summary>Chosen export folder; null until first export asks.</summary>
+    public static string? ExportDir;
     public static string T(string zh, string en) => English ? en : zh;
 
     private static string SettingsPath =>
@@ -46,6 +48,8 @@ public static class Lang
                 MoreOrder = ReadOrder("moreOrder");
                 ShapeOrder = ReadOrder("shapeOrder");
                 ColorOrder = ReadOrder("colorOrder");
+                if (doc.RootElement.TryGetProperty("exportDir", out var edir))
+                    ExportDir = edir.GetString();
                 if (doc.RootElement.TryGetProperty("submenuShift", out var shift) &&
                     shift.ValueKind == JsonValueKind.Object)
                     SubmenuShift = shift.EnumerateObject()
@@ -66,6 +70,7 @@ public static class Lang
             shapeOrder = ShapeOrder,
             colorOrder = ColorOrder,
             submenuShift = SubmenuShift,
+            exportDir = ExportDir,
         });
         try { File.WriteAllText(SettingsPath, json); return; }
         catch { /* exe folder not writable: fall back to AppData */ }

@@ -1,4 +1,4 @@
-# ChalkLayer 1.0.4
+# ChalkLayer 1.0.5
 
 [繁體中文](README.md)
 
@@ -95,6 +95,26 @@ global Ctrl+Alt+W/P/Q.
   are updated together.
 
 ## Version history
+
+### 1.0.5
+
+- Export PNG (including screen capture) and Export ink layer
+  (`.ink.json`) no longer open a save dialog: the first export asks for
+  a folder (default Desktop "ChalkLayer Exports"), the choice is saved
+  in `ChalkLayer.json` and never asked again; PNG and JSON share one
+  folder. Choosing elsewhere removes the pre-created empty default folder.
+- A toast at the bottom confirms export and disappears after 2.5 seconds;
+  only failures open a warning. Import dialogs start in the export folder.
+- More gains Help (in-app, bilingual, with shortcut descriptions and a
+  link to the web program collection) and Reset export folder (clears
+  only the `exportDir` setting; folder and files untouched).
+- The export toast shows the actual export folder name.
+- Fixed taps occasionally needing a second press: long-press reordering
+  now requires actual movement, so a slow tap that does not move still
+  triggers (mode, More, etc.).
+- Fixed buttons sometimes staying light blue over their colors: all
+  buttons now use a plain template with no hover overlay.
+- Select all now switches the cursor to the lasso icon.
 
 ### 1.0.4
 
